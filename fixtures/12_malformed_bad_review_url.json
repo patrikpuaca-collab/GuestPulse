@@ -1,0 +1,8 @@
+{
+  "event_id": "evt_demo_sec_012",
+  "property_id": "villa_adriatic_01",
+  "guest_email": "url.test@example.com",
+  "rating": 5,
+  "review_url": "javascript:alert(document.cookie)",
+  "review_invite_consent": true
+}

@@ -1,0 +1,209 @@
+{
+  "name": "GuestPulse v1.0 - Global Error Handler",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "bafb16d9-4f7f-463d-b5b3-2db6023595aa",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const d = $input.first().json || {};\nconst wfName = (d.workflow && d.workflow.name) ? d.workflow.name : 'GuestPulse Main';\nconst failedNode = (d.execution && d.execution.lastNodeExecuted) ? d.execution.lastNodeExecuted : 'unknown';\nconst errMsgRaw = (d.execution && d.execution.error && d.execution.error.message) ? d.execution.error.message : 'Unhandled workflow crash';\nconst errMsg = String(errMsgRaw).slice(0, 500);\nconst safeSheet = /^[=+\\-@\\t\\r]/.test(errMsg) ? \"'\" + errMsg : errMsg;\nreturn [{ json: { occurred_at: new Date().toISOString(), idempotency_key: '', property_id: 'SYSTEM', workflow_name: wfName, failed_node: failedNode, error_stage: 'unhandled_crash', error_message: errMsg, sheet_error_message: safeSheet } }];"
+      },
+      "id": "57321bee-061e-4483-a23f-0d3f56678e20",
+      "name": "Normalize Fatal Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Error_Log",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "occurred_at": "={{ $json.occurred_at }}",
+            "idempotency_key": "={{ $json.idempotency_key }}",
+            "property_id": "={{ $json.property_id }}",
+            "failed_node": "={{ $json.failed_node }}",
+            "error_stage": "={{ $json.error_stage }}",
+            "error_message": "={{ $json.sheet_error_message }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "occurred_at",
+              "displayName": "occurred_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "idempotency_key",
+              "displayName": "idempotency_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "property_id",
+              "displayName": "property_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "failed_node",
+              "displayName": "failed_node",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "error_stage",
+              "displayName": "error_stage",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "error_message",
+              "displayName": "error_message",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "d220bd0b-f270-4a79-a13f-2f4e36d3d6f2",
+      "name": "Log Fatal Error (Sheets)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        720,
+        220
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_WITH_GOOGLE_SHEETS_CREDENTIAL_ID",
+          "name": "GuestPulse Google Sheets OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "fromEmail": "feedback@REPLACE_WITH_YOUR_DOMAIN.example",
+        "toEmail": "manager@REPLACE_WITH_YOUR_DOMAIN.example",
+        "subject": "={{ '[GuestPulse CRITICAL] Unhandled Error in ' + $json.workflow_name }}",
+        "emailFormat": "text",
+        "text": "={{ 'Workflow: ' + $json.workflow_name + '\\nFailed Node: ' + $json.failed_node + '\\nOccurred At: ' + $json.occurred_at + '\\nError: ' + $json.error_message }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "493f3b6a-da75-4ca9-8543-a4b204886657",
+      "name": "Notify Operator (SMTP)",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        720,
+        400
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "smtp": {
+          "id": "REPLACE_WITH_SMTP_CREDENTIAL_ID",
+          "name": "GuestPulse SMTP"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Normalize Fatal Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Fatal Error": {
+      "main": [
+        [
+          {
+            "node": "Log Fatal Error (Sheets)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Notify Operator (SMTP)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false,
+  "versionId": "00000000-0000-4000-8000-000000000101",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [
+    {
+      "name": "GuestPulse"
+    },
+    {
+      "name": "ErrorHandler"
+    }
+  ]
+}

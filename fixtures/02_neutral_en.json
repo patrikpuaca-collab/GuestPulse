@@ -1,0 +1,14 @@
+{
+  "event_id": "evt_demo_002",
+  "property_id": "villa_adriatic_01",
+  "booking_id": "BK-2026-1002",
+  "guest_name": "Marcus Chen",
+  "guest_email": "marcus.chen@example.com",
+  "rating": 3,
+  "feedback_text": "Location was convenient and check-in was fine. Mattress was slightly soft for me.",
+  "language": "en",
+  "channel": "email",
+  "review_invite_consent": true,
+  "contact_consent": false,
+  "submitted_at": "2026-12-20T11:30:00Z"
+}

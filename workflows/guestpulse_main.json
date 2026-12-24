@@ -1,0 +1,1233 @@
+{
+  "name": "GuestPulse v1.0 - Feedback Ingestion & Compliance Router",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "guestpulse-feedback",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": false
+        }
+      },
+      "id": "c2855825-f3c9-4cab-b2aa-aa97e08e2907",
+      "name": "Webhook Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        200,
+        360
+      ],
+      "webhookId": "REPLACE_WITH_UNIQUE_WEBHOOK_UUID",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_HEADER_AUTH_CREDENTIAL_ID",
+          "name": "GuestPulse Webhook Header Auth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// GuestPulse v1.0 - Pure JavaScript Validator, Sanitizer, UTF-8 SHA-256 & Multilingual Router\n// Compatible with n8n Code node (typeVersion 2) in Cloud & Self-Hosted (zero require() imports).\n// Compliance invariant: Public review eligibility depends ONLY on validity + review_invite_consent,\n// NEVER on rating or sentiment (no review gating).\n\nfunction utf8Bytes(str) {\n  const bytes = [];\n  for (let i = 0; i < str.length; i++) {\n    let code = str.charCodeAt(i);\n    if (code < 0x80) {\n      bytes.push(code);\n    } else if (code < 0x800) {\n      bytes.push(0xc0 | (code >> 6), 0x80 | (code & 0x3f));\n    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < str.length) {\n      const next = str.charCodeAt(++i);\n      if (next >= 0xdc00 && next <= 0xdfff) {\n        const cp = 0x10000 + (((code & 0x3ff) << 10) | (next & 0x3ff));\n        bytes.push(\n          0xf0 | (cp >> 18),\n          0x80 | ((cp >> 12) & 0x3f),\n          0x80 | ((cp >> 6) & 0x3f),\n          0x80 | (cp & 0x3f)\n        );\n      } else {\n        bytes.push(0xef, 0xbf, 0xbd);\n      }\n    } else if (code >= 0xd800 && code <= 0xdfff) {\n      bytes.push(0xef, 0xbf, 0xbd);\n    } else {\n      bytes.push(0xe0 | (code >> 12), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f));\n    }\n  }\n  return bytes;\n}\n\nfunction rotr(n, x) {\n  return (x >>> n) | (x << (32 - n));\n}\n\nfunction sha256Hex(input) {\n  const K = [\n    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,\n    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,\n    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,\n    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,\n    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,\n    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,\n    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,\n    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2\n  ];\n  const H = [\n    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,\n    0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19\n  ];\n  const bytes = utf8Bytes(String(input));\n  const bitLen = bytes.length * 8;\n  bytes.push(0x80);\n  while ((bytes.length % 64) !== 56) bytes.push(0);\n  const hiLen = Math.floor(bitLen / 0x100000000);\n  const loLen = bitLen >>> 0;\n  bytes.push(\n    (hiLen >>> 24) & 0xff, (hiLen >>> 16) & 0xff, (hiLen >>> 8) & 0xff, hiLen & 0xff,\n    (loLen >>> 24) & 0xff, (loLen >>> 16) & 0xff, (loLen >>> 8) & 0xff, loLen & 0xff\n  );\n\n  const W = new Array(64);\n  for (let i = 0; i < bytes.length; i += 64) {\n    for (let t = 0; t < 16; t++) {\n      const j = i + t * 4;\n      W[t] = ((bytes[j] << 24) | (bytes[j + 1] << 16) | (bytes[j + 2] << 8) | bytes[j + 3]) >>> 0;\n    }\n    for (let t = 16; t < 64; t++) {\n      const s0 = (rotr(7, W[t - 15]) ^ rotr(18, W[t - 15]) ^ (W[t - 15] >>> 3)) >>> 0;\n      const s1 = (rotr(17, W[t - 2]) ^ rotr(19, W[t - 2]) ^ (W[t - 2] >>> 10)) >>> 0;\n      W[t] = (W[t - 16] + s0 + W[t - 7] + s1) >>> 0;\n    }\n    let a = H[0], b = H[1], c = H[2], d = H[3];\n    let e = H[4], f = H[5], g = H[6], h = H[7];\n    for (let t = 0; t < 64; t++) {\n      const S1 = (rotr(6, e) ^ rotr(11, e) ^ rotr(25, e)) >>> 0;\n      const ch = ((e & f) ^ ((~e) & g)) >>> 0;\n      const temp1 = (h + S1 + ch + K[t] + W[t]) >>> 0;\n      const S0 = (rotr(2, a) ^ rotr(13, a) ^ rotr(22, a)) >>> 0;\n      const maj = ((a & b) ^ (a & c) ^ (b & c)) >>> 0;\n      const temp2 = (S0 + maj) >>> 0;\n      h = g; g = f; f = e; e = (d + temp1) >>> 0;\n      d = c; c = b; b = a; a = (temp1 + temp2) >>> 0;\n    }\n    H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0;\n    H[2] = (H[2] + c) >>> 0; H[3] = (H[3] + d) >>> 0;\n    H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0;\n    H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + h) >>> 0;\n  }\n  return H.map(v => v.toString(16).padStart(8, '0')).join('');\n}\n\nfunction stripControls(str) {\n  return String(str).replace(/[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F]/g, '');\n}\n\nfunction escapeHtml(str) {\n  return String(str)\n    .replace(/&/g, '&amp;')\n    .replace(/</g, '&lt;')\n    .replace(/>/g, '&gt;')\n    .replace(/\"/g, '&quot;')\n    .replace(/'/g, '&#39;');\n}\n\nfunction sanitizeSheetCell(str) {\n  const s = stripControls(String(str));\n  if (/^[=+\\-@\\t\\r]/.test(s)) {\n    return \"'\" + s;\n  }\n  return s;\n}\n\nfunction detectLanguage(explicitLang, text) {\n  const supported = ['en', 'hr', 'de', 'it', 'es', 'ja'];\n  if (typeof explicitLang === 'string' && explicitLang.trim().length > 0) {\n    const norm = explicitLang.trim().toLowerCase().slice(0, 2);\n    if (supported.includes(norm)) return norm;\n  }\n  const s = String(text || '');\n  const lower = s.toLowerCase();\n  if (/[\\u3040-\\u30ff\\u3400-\\u4dbf\\u4e00-\\u9faf]/.test(s)) return 'ja';\n  if (/[čćžšđ]/i.test(s) || /\\b(hvala|soba|hotel|odlično|loše|prljavo|osoblje)\\b/.test(lower)) return 'hr';\n  if (/[äöüß]/i.test(s) || /\\b(danke|zimmer|sauber|sehr|schlecht|frühstück|personal)\\b/.test(lower)) return 'de';\n  if (/\\b(grazie|camera|pulizia|ottimo|pessimo|colazione|molto|personale)\\b/.test(lower)) return 'it';\n  if (/\\b(gracias|habitación|habitacion|limpio|sucio|excelente|malo|personal|estancia)\\b/.test(lower)) return 'es';\n  return 'en';\n}\n\nconst DEFAULT_REVIEW_URL = 'https://g.page/r/REPLACE_WITH_YOUR_GOOGLE_REVIEW_LINK/review';\nconst DEFAULT_MANAGER_EMAIL = 'manager@REPLACE_WITH_YOUR_DOMAIN.example';\nconst DEFAULT_FROM_EMAIL = 'feedback@REPLACE_WITH_YOUR_DOMAIN.example';\n\nconst REVIEW_TEMPLATES = {\n  en: {\n    subject: 'Share an honest review of your recent stay',\n    greeting: (name) => `Hello ${name},`,\n    body: 'Thank you for visiting us and sharing your feedback. We invite every guest—regardless of whether your experience was positive, mixed, or needs improvement—to post an honest public review in your own words.',\n    cta: 'Leave a public review',\n    footer: 'Your review is optional and unincentivized. If you have an unresolved issue, simply reply to this email so our team can assist you privately.'\n  },\n  hr: {\n    subject: 'Podijelite iskrenu recenziju svog nedavnog boravka',\n    greeting: (name) => `Pozdrav ${name},`,\n    body: 'Hvala što ste nas posjetili i podijelili svoje dojmove. Pozivamo svakog gosta—bez obzira na to je li iskustvo bilo pozitivno, neutralno ili lošije—da ostavi iskrenu javnu recenziju vlastitim riječima.',\n    cta: 'Ostavite javnu recenziju',\n    footer: 'Recenzija je neobavezna i bez ikakve nagrade. Ako imate neriješen problem, odgovorite izravno na ovaj e-mail kako bi vam naš tim privatno pomogao.'\n  },\n  de: {\n    subject: 'Teilen Sie eine ehrliche Bewertung Ihres Aufenthalts',\n    greeting: (name) => `Hallo ${name},`,\n    body: 'Vielen Dank für Ihren Besuch und Ihr Feedback. Wir laden jeden Gast ein—unabhängig davon, ob Ihre Erfahrung positiv, gemischt oder verbesserungswürdig war—eine ehrliche öffentliche Bewertung in eigenen Worten abzugeben.',\n    cta: 'Öffentliche Bewertung abgeben',\n    footer: 'Ihre Bewertung ist freiwillig und ohne Anreiz. Bei offenen Anliegen antworten Sie einfach auf diese E-Mail, damit unser Team Ihnen direkt weiterhelfen kann.'\n  },\n  it: {\n    subject: 'Condividi una recensione onesta del tuo soggiorno',\n    greeting: (name) => `Ciao ${name},`,\n    body: 'Grazie per la tua visita e per il tuo feedback. Invitiamo ogni ospite—indipendentemente dal fatto che l’esperienza sia stata positiva, neutra o da migliorare—a lasciare una recensione pubblica onesta con parole proprie.',\n    cta: 'Lascia una recensione pubblica',\n    footer: 'La recensione è facoltativa e senza incentivi. Per qualsiasi problema aperto, rispondi a questa email per ricevere assistenza privata dal nostro team.'\n  },\n  es: {\n    subject: 'Comparte una reseña honesta sobre tu estancia',\n    greeting: (name) => `Hola ${name},`,\n    body: 'Gracias por visitarnos y compartir tus comentarios. Invitamos a cada huésped—sin importar si su experiencia fue positiva, neutral o mejorable—a publicar una reseña pública honesta con sus propias palabras.',\n    cta: 'Dejar una reseña pública',\n    footer: 'Tu reseña es opcional y sin incentivos. Si tienes algún asunto pendiente, responde a este correo para que nuestro equipo te ayude en privado.'\n  },\n  ja: {\n    subject: 'ご滞在に関する率直なご感想をお寄せください',\n    greeting: (name) => `${name} 様`,\n    body: 'この度はご利用いただき、貴重なご意見をお寄せくださりありがとうございます。良い点・改善点に関わらず、すべてのお客様に率直な公開レビューのご投稿をご案内しております。',\n    cta: '公開レビューを投稿する',\n    footer: 'レビューの投稿は任意であり、特典等は一切ございません。解決が必要な点がございましたら、本メールにご返信ください。'\n  }\n};\n\nconst URGENT_KEYWORDS = [\n  'unsafe', 'safety', 'mold', 'mould', 'bedbug', 'bed bug', 'injury', 'injured', 'theft', 'stolen',\n  'police', 'lawyer', 'sue', 'scam', 'sick', 'poison', 'blood', 'fire', 'broken lock', 'roach',\n  'cockroach', 'refund', 'harassment',\n  'opasno', 'sigurnost', 'plijesan', 'krađa', 'ukradeno', 'policija', 'povrat', 'ozljeda', 'žohar',\n  'unsicher', 'schimmel', 'diebstahl', 'gestohlen', 'polizei', 'verletzt', 'bettwanze',\n  'pericoloso', 'muffa', 'furto', 'rubato', 'polizia', 'cimici', 'sicurezza',\n  'peligroso', 'moho', 'robo', 'robado', 'policía', 'chinches', 'lesión',\n  '危険', '安全', 'カビ', '盗難', '警察', '虫', '怪我', '返金'\n];\n\nconst NEGATIVE_KEYWORDS = [\n  'dirty', 'disgusting', 'terrible', 'awful', 'horrible', 'rude', 'filthy', 'worst', 'broken',\n  'smell', 'stain', 'cold water', 'no hot water', 'noisy', 'cockroach', 'disappointed', 'never again',\n  'prljavo', 'užasno', 'grozno', 'bezobrazno', 'smrdi', 'katastrofa', 'nikad više', 'hladna voda',\n  'schmutzig', 'schrecklich', 'unhöflich', 'katastrophe', 'kaltes wasser', 'nie wieder',\n  'sporco', 'terribile', 'scortese', 'orribile', 'acqua fredda', 'mai più',\n  'sucio', 'terrible', 'grosero', 'horrible', 'agua fría', 'nunca más',\n  '汚い', '最悪', 'ひどい', '無礼', '臭い', '壊れて'\n];\n\nconst items = $input.all();\nconst results = [];\n\nfor (const item of items) {\n  const rawEnvelope = item.json || {};\n  const payload = (rawEnvelope.body && typeof rawEnvelope.body === 'object' && !Array.isArray(rawEnvelope.body))\n    ? rawEnvelope.body\n    : rawEnvelope;\n\n  const errors = [];\n  if (!payload || typeof payload !== 'object' || Array.isArray(payload) || Object.keys(payload).length === 0) {\n    errors.push('Request body must be a non-empty JSON object.');\n  }\n\n  // property_id\n  let propertyId = '';\n  if (typeof payload.property_id === 'string') {\n    propertyId = stripControls(payload.property_id).trim();\n  }\n  if (!propertyId || propertyId.length > 64 || !/^[a-zA-Z0-9_-]+$/.test(propertyId)) {\n    errors.push('property_id is required (1-64 chars, alphanumeric, underscore, or hyphen).');\n  }\n\n  // guest_email\n  let guestEmail = '';\n  if (typeof payload.guest_email === 'string') {\n    guestEmail = stripControls(payload.guest_email).trim().toLowerCase();\n  }\n  if (!guestEmail || guestEmail.length > 254 || !/^[^\\s@<>]+@[^\\s@<>]+\\.[^\\s@<>]{2,}$/.test(guestEmail)) {\n    errors.push('guest_email is required and must be a valid email address.');\n  }\n\n  // guest_name (optional)\n  let guestName = 'Guest';\n  if (payload.guest_name !== undefined && payload.guest_name !== null) {\n    if (typeof payload.guest_name !== 'string') {\n      errors.push('guest_name must be a string when provided.');\n    } else {\n      const cleaned = stripControls(payload.guest_name).trim().replace(/\\s+/g, ' ').slice(0, 120);\n      if (cleaned) guestName = cleaned;\n    }\n  }\n\n  // booking_id (optional)\n  let bookingId = '';\n  if (payload.booking_id !== undefined && payload.booking_id !== null) {\n    if (typeof payload.booking_id !== 'string') {\n      errors.push('booking_id must be a string when provided.');\n    } else {\n      bookingId = stripControls(payload.booking_id).trim().slice(0, 80);\n    }\n  }\n\n  // rating (strict integer 1..5)\n  let rating = null;\n  if (typeof payload.rating === 'number' && Number.isInteger(payload.rating)) {\n    rating = payload.rating;\n  } else if (typeof payload.rating === 'string' && /^[1-5]$/.test(payload.rating.trim())) {\n    rating = parseInt(payload.rating.trim(), 10);\n  }\n  if (rating === null || rating < 1 || rating > 5) {\n    errors.push('rating is required and must be an integer between 1 and 5.');\n  }\n\n  // feedback_text (optional, max 4000 chars)\n  let feedbackText = '';\n  if (payload.feedback_text !== undefined && payload.feedback_text !== null) {\n    if (typeof payload.feedback_text !== 'string') {\n      errors.push('feedback_text must be a string when provided.');\n    } else if (payload.feedback_text.length > 4000) {\n      errors.push('feedback_text exceeds maximum length of 4000 characters.');\n    } else {\n      feedbackText = stripControls(payload.feedback_text).trim();\n    }\n  }\n\n  // submitted_at (optional ISO-8601)\n  let submittedAtIso = new Date().toISOString();\n  if (payload.submitted_at !== undefined && payload.submitted_at !== null && payload.submitted_at !== '') {\n    if (typeof payload.submitted_at !== 'string') {\n      errors.push('submitted_at must be an ISO-8601 string when provided.');\n    } else {\n      const parsed = Date.parse(payload.submitted_at);\n      if (Number.isNaN(parsed)) {\n        errors.push('submitted_at must be a valid ISO-8601 timestamp.');\n      } else {\n        submittedAtIso = new Date(parsed).toISOString();\n      }\n    }\n  }\n\n  // consent booleans (GDPR opt-in default false; strict boolean type when provided)\n  let reviewInviteConsent = false;\n  if (payload.review_invite_consent !== undefined) {\n    if (typeof payload.review_invite_consent !== 'boolean') {\n      errors.push('review_invite_consent must be a boolean (true or false).');\n    } else {\n      reviewInviteConsent = payload.review_invite_consent;\n    }\n  }\n\n  let contactConsent = false;\n  if (payload.contact_consent !== undefined) {\n    if (typeof payload.contact_consent !== 'boolean') {\n      errors.push('contact_consent must be a boolean (true or false).');\n    } else {\n      contactConsent = payload.contact_consent;\n    }\n  }\n\n  // event_id (optional client idempotency identifier)\n  let clientEventId = '';\n  if (payload.event_id !== undefined && payload.event_id !== null && payload.event_id !== '') {\n    if (typeof payload.event_id !== 'string' || payload.event_id.trim().length > 128 || !/^[a-zA-Z0-9_.:-]+$/.test(payload.event_id.trim())) {\n      errors.push('event_id must be 1-128 chars containing only letters, digits, _, ., :, or -.');\n    } else {\n      clientEventId = payload.event_id.trim();\n    }\n  }\n\n  // review_url (optional HTTPS-only URL)\n  let reviewUrl = DEFAULT_REVIEW_URL;\n  if (payload.review_url !== undefined && payload.review_url !== null && payload.review_url !== '') {\n    if (typeof payload.review_url !== 'string' || !/^https:\\/\\/[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}(\\/\\S*)?$/.test(payload.review_url.trim())) {\n      errors.push('review_url must be a valid https:// URL.');\n    } else {\n      reviewUrl = payload.review_url.trim();\n    }\n  }\n\n  // channel\n  const allowedChannels = ['webhook', 'qr', 'email', 'kiosk', 'pms', 'webform'];\n  let channel = 'webhook';\n  if (typeof payload.channel === 'string' && allowedChannels.includes(payload.channel.trim().toLowerCase())) {\n    channel = payload.channel.trim().toLowerCase();\n  }\n\n  const language = detectLanguage(payload.language, feedbackText);\n  const isValid = errors.length === 0;\n\n  if (!isValid) {\n    results.push({\n      json: {\n        is_valid: false,\n        http_status: 400,\n        validation_errors: errors,\n        property_id: sanitizeSheetCell(propertyId || 'UNKNOWN'),\n        idempotency_key: '',\n        event_id_source: 'none',\n        error_stage: 'input_validation',\n        failed_node: 'Validate & Normalize Payload',\n        error_message: sanitizeSheetCell(errors.join(' | ')),\n        occurred_at: new Date().toISOString()\n      }\n    });\n    continue;\n  }\n\n  // Deterministic UTF-8 SHA-256 idempotency key\n  const normalizedFeedback = feedbackText.toLowerCase().replace(/\\s+/g, ' ');\n  const submittedDayUtc = submittedAtIso.slice(0, 10);\n  const eventIdSource = clientEventId ? 'client' : 'derived_sha256';\n  const keyMaterial = clientEventId\n    ? `${propertyId}|${clientEventId}`\n    : `${propertyId}|${bookingId.toLowerCase()}|${guestEmail}|${rating}|${submittedDayUtc}|${sha256Hex(normalizedFeedback).slice(0, 24)}`;\n  const idempotencyKey = (clientEventId ? 'gp_evt_' : 'gp_auto_') + sha256Hex(keyMaterial);\n\n  // Sentiment & urgency detection (used ONLY for private manager escalation, NEVER for review gating)\n  const lowerText = feedbackText.toLowerCase();\n  const matchedUrgent = URGENT_KEYWORDS.filter(k => lowerText.includes(k));\n  const matchedNeg = NEGATIVE_KEYWORDS.filter(k => lowerText.includes(k));\n  const urgentFlag = matchedUrgent.length > 0;\n\n  let sentiment = 'neutral';\n  if (rating <= 2 || urgentFlag || matchedNeg.length >= 2) {\n    sentiment = 'unhappy';\n  } else if (rating >= 4 && matchedNeg.length === 0) {\n    sentiment = 'happy';\n  } else {\n    sentiment = 'neutral';\n  }\n\n  // CRITICAL ANTI-GATING INVARIANT:\n  // eligible_for_public_review NEVER references rating, sentiment, or keywords.\n  const eligibleForPublicReview = (isValid && reviewInviteConsent === true);\n\n  // Private manager escalation runs independently when feedback is unhappy or urgent.\n  const escalateToManager = (sentiment === 'unhappy' || urgentFlag);\n  const managerIncludePii = contactConsent === true;\n\n  // Build rating-independent public review invitation email (identical neutral template for ALL ratings 1-5)\n  const tpl = REVIEW_TEMPLATES[language] || REVIEW_TEMPLATES.en;\n  const safeNameHtml = escapeHtml(guestName);\n  const safeUrlHtml = escapeHtml(reviewUrl);\n  const reviewEmailSubject = tpl.subject;\n  const reviewEmailText = [\n    tpl.greeting(guestName),\n    '',\n    tpl.body,\n    '',\n    `${tpl.cta}: ${reviewUrl}`,\n    '',\n    tpl.footer\n  ].join('\\n');\n  const reviewEmailHtml = [\n    `<p>${escapeHtml(tpl.greeting(guestName))}</p>`,\n    `<p>${escapeHtml(tpl.body)}</p>`,\n    `<p><a href=\"${safeUrlHtml}\" target=\"_blank\" rel=\"noopener noreferrer\">${escapeHtml(tpl.cta)}</a></p>`,\n    `<p style=\"color:#555;font-size:13px;\">${escapeHtml(tpl.footer)}</p>`\n  ].join('\\n');\n\n  // Build private manager escalation email (PII included ONLY when contact_consent === true)\n  const mgrGuestName = managerIncludePii ? guestName : '[ANONYMOUS - NO CONTACT CONSENT]';\n  const mgrGuestEmail = managerIncludePii ? guestEmail : '[WITHHELD - NO CONTACT CONSENT]';\n  const priorityLabel = urgentFlag ? 'URGENT' : 'HIGH';\n  const managerSubject = `[GuestPulse ${priorityLabel}] ${propertyId} - Rating ${rating}/5 (${language.toUpperCase()})`;\n  const managerText = [\n    `Private Manager Escalation (${priorityLabel})`,\n    `Property: ${propertyId}`,\n    `Idempotency Key: ${idempotencyKey}`,\n    `Rating: ${rating}/5`,\n    `Sentiment: ${sentiment}`,\n    `Urgent Flag: ${urgentFlag ? 'YES (' + matchedUrgent.join(', ') + ')' : 'NO'}`,\n    `Language: ${language}`,\n    `Channel: ${channel}`,\n    `Submitted At: ${submittedAtIso}`,\n    `Guest Name: ${mgrGuestName}`,\n    `Guest Email: ${mgrGuestEmail}`,\n    `Contact Consent: ${contactConsent ? 'YES' : 'NO'}`,\n    `Public Review Invite Sent Independently: ${eligibleForPublicReview ? 'YES (consent granted, no gating)' : 'NO (no review invite consent)'}`,\n    '',\n    'Feedback:',\n    feedbackText || '(No comment provided)'\n  ].join('\\n');\n\n  const managerHtml = [\n    `<h3>Private Manager Escalation (${escapeHtml(priorityLabel)})</h3>`,\n    `<ul>`,\n    `<li><strong>Property:</strong> ${escapeHtml(propertyId)}</li>`,\n    `<li><strong>Rating:</strong> ${rating}/5 (${escapeHtml(sentiment)})</li>`,\n    `<li><strong>Urgent Flag:</strong> ${urgentFlag ? 'YES' : 'NO'}</li>`,\n    `<li><strong>Language:</strong> ${escapeHtml(language.toUpperCase())}</li>`,\n    `<li><strong>Guest:</strong> ${escapeHtml(mgrGuestName)} (${escapeHtml(mgrGuestEmail)})</li>`,\n    `<li><strong>Contact Consent:</strong> ${contactConsent ? 'YES' : 'NO'}</li>`,\n    `<li><strong>Public Review Invite Eligible:</strong> ${eligibleForPublicReview ? 'YES (rating-independent)' : 'NO (consent withheld)'}</li>`,\n    `</ul>`,\n    `<p><strong>Feedback:</strong></p>`,\n    `<blockquote>${escapeHtml(feedbackText || '(No comment provided)')}</blockquote>`,\n    `<p style=\"color:#666;font-size:12px;\">Idempotency Key: ${escapeHtml(idempotencyKey)}</p>`\n  ].join('\\n');\n\n  results.push({\n    json: {\n      is_valid: true,\n      http_status: 201,\n      validation_errors: [],\n      idempotency_key: idempotencyKey,\n      event_id_source: eventIdSource,\n      client_event_id: clientEventId,\n      property_id: propertyId,\n      booking_id: bookingId,\n      guest_name: guestName,\n      guest_email: guestEmail,\n      rating: rating,\n      feedback_text: feedbackText,\n      sentiment: sentiment,\n      urgent_flag: urgentFlag,\n      language: language,\n      channel: channel,\n      review_invite_consent: reviewInviteConsent,\n      contact_consent: contactConsent,\n      eligible_for_public_review: eligibleForPublicReview,\n      escalate_to_manager: escalateToManager,\n      manager_include_pii: managerIncludePii,\n      submitted_at: submittedAtIso,\n      review_url: reviewUrl,\n      // Email fields\n      from_email: DEFAULT_FROM_EMAIL,\n      manager_email: DEFAULT_MANAGER_EMAIL,\n      review_email_subject: reviewEmailSubject,\n      review_email_text: reviewEmailText,\n      review_email_html: reviewEmailHtml,\n      manager_email_subject: managerSubject,\n      manager_email_text: managerText,\n      manager_email_html: managerHtml,\n      // Google Sheets formula-injection-safe copies\n      sheet_submitted_at: submittedAtIso,\n      sheet_idempotency_key: idempotencyKey,\n      sheet_property_id: sanitizeSheetCell(propertyId),\n      sheet_booking_id: sanitizeSheetCell(bookingId),\n      sheet_guest_name: sanitizeSheetCell(guestName),\n      sheet_guest_email: sanitizeSheetCell(contactConsent ? guestEmail : '[WITHHELD]'),\n      sheet_rating: rating,\n      sheet_sentiment: sentiment,\n      sheet_urgent_flag: urgentFlag ? 'TRUE' : 'FALSE',\n      sheet_language: language,\n      sheet_channel: channel,\n      sheet_review_invite_consent: reviewInviteConsent ? 'TRUE' : 'FALSE',\n      sheet_contact_consent: contactConsent ? 'TRUE' : 'FALSE',\n      sheet_eligible_public_review: eligibleForPublicReview ? 'TRUE' : 'FALSE',\n      sheet_escalate_to_manager: escalateToManager ? 'TRUE' : 'FALSE',\n      sheet_feedback_text: sanitizeSheetCell(feedbackText)\n    }\n  });\n}\n\nreturn results;\n"
+      },
+      "id": "26f91c95-b5e6-47d8-b474-11c674282adb",
+      "name": "Validate & Normalize Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-is-valid",
+              "leftValue": "={{ $json.is_valid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": false,
+        "options": {}
+      },
+      "id": "c3e88838-3129-4d56-954f-4a8f2a853744",
+      "name": "Is Payload Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Error_Log",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "occurred_at": "={{ $json.occurred_at }}",
+            "idempotency_key": "={{ $json.idempotency_key }}",
+            "property_id": "={{ $json.property_id }}",
+            "failed_node": "={{ $json.failed_node }}",
+            "error_stage": "={{ $json.error_stage }}",
+            "error_message": "={{ $json.error_message }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "occurred_at",
+              "displayName": "occurred_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "idempotency_key",
+              "displayName": "idempotency_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "property_id",
+              "displayName": "property_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "failed_node",
+              "displayName": "failed_node",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "error_stage",
+              "displayName": "error_stage",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "error_message",
+              "displayName": "error_message",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "d8d39723-9d1c-4e3b-92cc-10f0363725d5",
+      "name": "Log Validation Error (Sheets)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        940,
+        620
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_WITH_GOOGLE_SHEETS_CREDENTIAL_ID",
+          "name": "GuestPulse Google Sheets OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'rejected', reason: 'validation_failed', errors: $('Validate & Normalize Payload').first().json.validation_errors }) }}",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "id": "8b19b479-e4dd-4c82-adce-722dccb66def",
+      "name": "Respond 400 Invalid",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        1200,
+        620
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH payload AS (\n  SELECT $1::jsonb AS j\n),\nattempted AS (\n  INSERT INTO guestpulse.events (\n    idempotency_key, event_id_source, client_event_id, property_id, booking_id,\n    guest_name, guest_email, rating, feedback_text, sentiment, urgent_flag,\n    language, channel, review_invite_consent, contact_consent,\n    eligible_for_public_review, escalate_to_manager, submitted_at\n  )\n  SELECT\n    j->>'idempotency_key',\n    j->>'event_id_source',\n    NULLIF(j->>'client_event_id', ''),\n    j->>'property_id',\n    NULLIF(j->>'booking_id', ''),\n    NULLIF(j->>'guest_name', ''),\n    j->>'guest_email',\n    (j->>'rating')::smallint,\n    COALESCE(j->>'feedback_text', ''),\n    j->>'sentiment',\n    COALESCE((j->>'urgent_flag')::boolean, false),\n    COALESCE(j->>'language', 'en'),\n    COALESCE(j->>'channel', 'webhook'),\n    COALESCE((j->>'review_invite_consent')::boolean, false),\n    COALESCE((j->>'contact_consent')::boolean, false),\n    COALESCE((j->>'eligible_for_public_review')::boolean, false),\n    COALESCE((j->>'escalate_to_manager')::boolean, false),\n    (j->>'submitted_at')::timestamptz\n  FROM payload\n  ON CONFLICT (idempotency_key) DO NOTHING\n  RETURNING idempotency_key\n)\nSELECT\n  COALESCE((SELECT idempotency_key FROM attempted), (SELECT j->>'idempotency_key' FROM payload)) AS idempotency_key,\n  EXISTS(SELECT 1 FROM attempted) AS is_new_event;",
+        "options": {
+          "queryReplacement": "={{ JSON.stringify({ idempotency_key: $json.idempotency_key, event_id_source: $json.event_id_source, client_event_id: $json.client_event_id, property_id: $json.property_id, booking_id: $json.booking_id, guest_name: $json.guest_name, guest_email: $json.guest_email, rating: $json.rating, feedback_text: $json.feedback_text, sentiment: $json.sentiment, urgent_flag: $json.urgent_flag, language: $json.language, channel: $json.channel, review_invite_consent: $json.review_invite_consent, contact_consent: $json.contact_consent, eligible_for_public_review: $json.eligible_for_public_review, escalate_to_manager: $json.escalate_to_manager, submitted_at: $json.submitted_at }) }}"
+        }
+      },
+      "id": "8feaf242-9c0c-4ef2-be49-5fce4bf8fabb",
+      "name": "Atomic Dedup Insert (Postgres)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        940,
+        260
+      ],
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_POSTGRES_CREDENTIAL_ID",
+          "name": "GuestPulse PostgreSQL"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const err = $input.first().json || {};\nconst ctx = $('Validate & Normalize Payload').first().json || {};\nconst msg = (err.error && err.error.message) ? err.error.message : (err.message || 'Postgres idempotency insert failed');\nconst safeMsg = String(msg).slice(0, 500);\nreturn [{ json: { occurred_at: new Date().toISOString(), idempotency_key: ctx.idempotency_key || '', property_id: ctx.property_id || 'UNKNOWN', failed_node: 'Atomic Dedup Insert (Postgres)', error_stage: 'idempotency_db', error_message: /^[=+\\-@\\t\\r]/.test(safeMsg) ? \"'\" + safeMsg : safeMsg } }];"
+      },
+      "id": "127470ce-5dec-4ecc-8120-9ca1aebf4c45",
+      "name": "Format DB Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Error_Log",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "occurred_at": "={{ $json.occurred_at }}",
+            "idempotency_key": "={{ $json.idempotency_key }}",
+            "property_id": "={{ $json.property_id }}",
+            "failed_node": "={{ $json.failed_node }}",
+            "error_stage": "={{ $json.error_stage }}",
+            "error_message": "={{ $json.error_message }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "occurred_at",
+              "displayName": "occurred_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "idempotency_key",
+              "displayName": "idempotency_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "property_id",
+              "displayName": "property_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "failed_node",
+              "displayName": "failed_node",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "error_stage",
+              "displayName": "error_stage",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "error_message",
+              "displayName": "error_message",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "85c39713-512a-4780-b9e5-6a586b07a86e",
+      "name": "Log DB Error (Sheets)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1440,
+        460
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_WITH_GOOGLE_SHEETS_CREDENTIAL_ID",
+          "name": "GuestPulse Google Sheets OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'error', reason: 'idempotency_store_unavailable', fail_closed: true, emails_sent: false }) }}",
+        "options": {
+          "responseCode": 500
+        }
+      },
+      "id": "89e3e621-727d-490f-abb8-7a4f58ce9b8d",
+      "name": "Respond 500 DB Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        1680,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-is-new",
+              "leftValue": "={{ $json.is_new_event }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": false,
+        "options": {}
+      },
+      "id": "74941be2-5e01-4589-b53a-d4c83732429a",
+      "name": "Is New Event?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1200,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'duplicate_suppressed', idempotency_key: $json.idempotency_key, emails_sent: false }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "ff17c9fb-bb22-4242-b821-51f0342c051a",
+      "name": "Respond 200 Duplicate Suppressed",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        1460,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const ctx = $('Validate & Normalize Payload').first().json;\nreturn [{ json: Object.assign({}, ctx, { is_new_event: true }) }];"
+      },
+      "id": "7f0cf04b-a1c5-4d72-afb2-95fe7df0dd84",
+      "name": "Prepare Event Actions",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1460,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Feedback_Log",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "submitted_at": "={{ $json.sheet_submitted_at }}",
+            "idempotency_key": "={{ $json.sheet_idempotency_key }}",
+            "property_id": "={{ $json.sheet_property_id }}",
+            "booking_id": "={{ $json.sheet_booking_id }}",
+            "guest_name": "={{ $json.sheet_guest_name }}",
+            "guest_email": "={{ $json.sheet_guest_email }}",
+            "rating": "={{ $json.sheet_rating }}",
+            "sentiment": "={{ $json.sheet_sentiment }}",
+            "urgent_flag": "={{ $json.sheet_urgent_flag }}",
+            "language": "={{ $json.sheet_language }}",
+            "channel": "={{ $json.sheet_channel }}",
+            "review_invite_consent": "={{ $json.sheet_review_invite_consent }}",
+            "contact_consent": "={{ $json.sheet_contact_consent }}",
+            "eligible_for_public_review": "={{ $json.sheet_eligible_public_review }}",
+            "escalate_to_manager": "={{ $json.sheet_escalate_to_manager }}",
+            "feedback_text": "={{ $json.sheet_feedback_text }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "submitted_at",
+              "displayName": "submitted_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "idempotency_key",
+              "displayName": "idempotency_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "property_id",
+              "displayName": "property_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "booking_id",
+              "displayName": "booking_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "guest_name",
+              "displayName": "guest_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "guest_email",
+              "displayName": "guest_email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "rating",
+              "displayName": "rating",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "sentiment",
+              "displayName": "sentiment",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "urgent_flag",
+              "displayName": "urgent_flag",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "language",
+              "displayName": "language",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "channel",
+              "displayName": "channel",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "review_invite_consent",
+              "displayName": "review_invite_consent",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "contact_consent",
+              "displayName": "contact_consent",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "eligible_for_public_review",
+              "displayName": "eligible_for_public_review",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "escalate_to_manager",
+              "displayName": "escalate_to_manager",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "feedback_text",
+              "displayName": "feedback_text",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "350284b4-ac62-47b7-bf13-201ebd078b03",
+      "name": "Append Feedback Log (Sheets)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1740,
+        -120
+      ],
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_WITH_GOOGLE_SHEETS_CREDENTIAL_ID",
+          "name": "GuestPulse Google Sheets OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-review-consent",
+              "leftValue": "={{ $json.eligible_for_public_review }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": false,
+        "options": {}
+      },
+      "id": "c6493aa9-5704-4483-918f-6310b482cba3",
+      "name": "Consent Allows Review Invite?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1740,
+        60
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $json.from_email }}",
+        "toEmail": "={{ $json.guest_email }}",
+        "subject": "={{ $json.review_email_subject }}",
+        "emailFormat": "both",
+        "text": "={{ $json.review_email_text }}",
+        "html": "={{ $json.review_email_html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "aadc0ed9-83d3-442c-abcd-fb54edc05998",
+      "name": "Send Rating-Independent Review Invite",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        2000,
+        60
+      ],
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "smtp": {
+          "id": "REPLACE_WITH_SMTP_CREDENTIAL_ID",
+          "name": "GuestPulse SMTP"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.escalate_to_manager }}",
+                    "rightValue": "",
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "unhappy_escalate"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.sentiment }}",
+                    "rightValue": "neutral",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "neutral"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.sentiment }}",
+                    "rightValue": "happy",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "happy"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "id": "852f9127-1628-4291-a724-90005f60dbef",
+      "name": "Route Sentiment & Escalation",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1740,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $json.from_email }}",
+        "toEmail": "={{ $json.manager_email }}",
+        "subject": "={{ $json.manager_email_subject }}",
+        "emailFormat": "both",
+        "text": "={{ $json.manager_email_text }}",
+        "html": "={{ $json.manager_email_html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "5f965bde-ed80-41dd-85b7-0c01efdb07de",
+      "name": "Send Private Manager Escalation",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        2000,
+        240
+      ],
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "smtp": {
+          "id": "REPLACE_WITH_SMTP_CREDENTIAL_ID",
+          "name": "GuestPulse SMTP"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'processed', idempotency_key: $json.idempotency_key, event_id_source: $json.event_id_source, sentiment: $json.sentiment, language: $json.language, review_invite_eligible: $json.eligible_for_public_review, manager_escalation_triggered: $json.escalate_to_manager, rating_gated: false }) }}",
+        "options": {
+          "responseCode": 201
+        }
+      },
+      "id": "843a92ee-6ee7-4ce6-94ae-7ed85796f755",
+      "name": "Respond 201 Processed",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        1740,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const err = $input.first().json || {};\nlet ctx = {};\ntry { ctx = $('Validate & Normalize Payload').first().json || {}; } catch (e) {}\nconst msg = (err.error && err.error.message) ? err.error.message : (err.message || 'Downstream node error');\nconst nodeName = (err.error && err.error.node && err.error.node.name) ? err.error.node.name : 'Downstream Action Node';\nconst safeMsg = String(msg).slice(0, 500);\nconst safeSheetMsg = /^[=+\\-@\\t\\r]/.test(safeMsg) ? \"'\" + safeMsg : safeMsg;\nreturn [{ json: { occurred_at: new Date().toISOString(), idempotency_key: ctx.idempotency_key || '', property_id: ctx.property_id || 'UNKNOWN', failed_node: nodeName, error_stage: 'downstream_delivery', error_message: safeMsg, sheet_error_message: safeSheetMsg } }];"
+      },
+      "id": "6f786d6b-f075-4178-aca0-031bfe2ad27d",
+      "name": "Build Runtime Error Record",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2280,
+        60
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH payload AS (SELECT $1::jsonb AS j)\nINSERT INTO guestpulse.errors (\n  idempotency_key, property_id, workflow_name, failed_node, error_stage, error_message\n)\nSELECT\n  NULLIF(j->>'idempotency_key', ''),\n  NULLIF(j->>'property_id', ''),\n  'GuestPulse Main',\n  COALESCE(j->>'failed_node', 'unknown'),\n  COALESCE(j->>'error_stage', 'downstream_delivery'),\n  COALESCE(j->>'error_message', 'Unknown error')\nFROM payload;",
+        "options": {
+          "queryReplacement": "={{ JSON.stringify({ idempotency_key: $json.idempotency_key, property_id: $json.property_id, failed_node: $json.failed_node, error_stage: $json.error_stage, error_message: $json.error_message }) }}"
+        }
+      },
+      "id": "762c896c-37c4-4ace-a896-001dd7dedde2",
+      "name": "Log Runtime Error (Postgres)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        2520,
+        60
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_WITH_POSTGRES_CREDENTIAL_ID",
+          "name": "GuestPulse PostgreSQL"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Error_Log",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "occurred_at": "={{ $('Build Runtime Error Record').first().json.occurred_at }}",
+            "idempotency_key": "={{ $('Build Runtime Error Record').first().json.idempotency_key }}",
+            "property_id": "={{ $('Build Runtime Error Record').first().json.property_id }}",
+            "failed_node": "={{ $('Build Runtime Error Record').first().json.failed_node }}",
+            "error_stage": "={{ $('Build Runtime Error Record').first().json.error_stage }}",
+            "error_message": "={{ $('Build Runtime Error Record').first().json.sheet_error_message }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "occurred_at",
+              "displayName": "occurred_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "idempotency_key",
+              "displayName": "idempotency_key",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "property_id",
+              "displayName": "property_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "failed_node",
+              "displayName": "failed_node",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "error_stage",
+              "displayName": "error_stage",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "error_message",
+              "displayName": "error_message",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "20c85255-f501-4deb-b58f-ecac8146aee8",
+      "name": "Log Runtime Error (Sheets)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        2760,
+        60
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_WITH_GOOGLE_SHEETS_CREDENTIAL_ID",
+          "name": "GuestPulse Google Sheets OAuth2"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook Trigger": {
+      "main": [
+        [
+          {
+            "node": "Validate & Normalize Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate & Normalize Payload": {
+      "main": [
+        [
+          {
+            "node": "Is Payload Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Payload Valid?": {
+      "main": [
+        [
+          {
+            "node": "Atomic Dedup Insert (Postgres)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Validation Error (Sheets)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Validation Error (Sheets)": {
+      "main": [
+        [
+          {
+            "node": "Respond 400 Invalid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Atomic Dedup Insert (Postgres)": {
+      "main": [
+        [
+          {
+            "node": "Is New Event?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format DB Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format DB Error": {
+      "main": [
+        [
+          {
+            "node": "Log DB Error (Sheets)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log DB Error (Sheets)": {
+      "main": [
+        [
+          {
+            "node": "Respond 500 DB Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is New Event?": {
+      "main": [
+        [
+          {
+            "node": "Prepare Event Actions",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 200 Duplicate Suppressed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Event Actions": {
+      "main": [
+        [
+          {
+            "node": "Append Feedback Log (Sheets)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Consent Allows Review Invite?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Route Sentiment & Escalation",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Respond 201 Processed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Append Feedback Log (Sheets)": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Build Runtime Error Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Consent Allows Review Invite?": {
+      "main": [
+        [
+          {
+            "node": "Send Rating-Independent Review Invite",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Send Rating-Independent Review Invite": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Build Runtime Error Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Sentiment & Escalation": {
+      "main": [
+        [
+          {
+            "node": "Send Private Manager Escalation",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [],
+        [],
+        []
+      ]
+    },
+    "Send Private Manager Escalation": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Build Runtime Error Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Runtime Error Record": {
+      "main": [
+        [
+          {
+            "node": "Log Runtime Error (Postgres)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Runtime Error (Postgres)": {
+      "main": [
+        [
+          {
+            "node": "Log Runtime Error (Sheets)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true,
+    "errorWorkflow": "REPLACE_WITH_GUESTPULSE_ERROR_HANDLER_WORKFLOW_ID"
+  },
+  "active": false,
+  "versionId": "00000000-0000-4000-8000-000000000100",
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "REPLACE_WITH_INSTANCE_ID"
+  },
+  "tags": [
+    {
+      "name": "GuestPulse"
+    },
+    {
+      "name": "Hospitality"
+    },
+    {
+      "name": "Compliance"
+    }
+  ]
+}

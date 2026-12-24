@@ -1,0 +1,13 @@
+{
+  "event_id": "evt_demo_it_015",
+  "property_id": "villa_adriatic_01",
+  "booking_id": "BK-2026-1015",
+  "guest_name": "Giulia Conti",
+  "guest_email": "giulia.conti@example.com",
+  "rating": 3,
+  "feedback_text": "Camera nella media e colazione buona. Il parcheggio era un po' stretto.",
+  "channel": "qr",
+  "review_invite_consent": true,
+  "contact_consent": false,
+  "submitted_at": "2026-12-20T18:20:00Z"
+}

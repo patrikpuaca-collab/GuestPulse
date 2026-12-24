@@ -1,0 +1,12 @@
+{
+  "property_id": "villa_adriatic_01",
+  "booking_id": "bk-2026-1006",
+  "guest_name": "Lucas Berg",
+  "guest_email": "  LUCAS.BERG@EXAMPLE.COM  ",
+  "rating": 4,
+  "feedback_text": "great   stay overall and friendly reception desk.",
+  "channel": "kiosk",
+  "review_invite_consent": true,
+  "contact_consent": false,
+  "submitted_at": "2026-12-20T14:00:42Z"
+}

@@ -1,0 +1,13 @@
+{
+  "event_id": "evt_demo_es_017",
+  "property_id": "villa_adriatic_01",
+  "booking_id": "BK-2026-1017",
+  "guest_name": "Sofía Herrera",
+  "guest_email": "sofia.herrera@example.com",
+  "rating": 3,
+  "feedback_text": "Gracias por la estancia. La habitación estaba limpia pero el wifi era lento.",
+  "channel": "email",
+  "review_invite_consent": true,
+  "contact_consent": false,
+  "submitted_at": "2026-12-20T19:45:00Z"
+}

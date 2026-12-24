@@ -1,0 +1,14 @@
+{
+  "event_id": "evt_demo_018",
+  "property_id": "villa_adriatic_01",
+  "booking_id": "BK-2026-1018",
+  "guest_name": "Owen Brooks",
+  "guest_email": "owen.brooks@example.com",
+  "rating": 5,
+  "feedback_text": "Lovely boutique atmosphere, will visit again.",
+  "language": "en",
+  "channel": "qr",
+  "review_invite_consent": false,
+  "contact_consent": false,
+  "submitted_at": "2026-12-20T20:10:00Z"
+}

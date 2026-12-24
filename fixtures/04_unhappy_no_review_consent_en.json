@@ -1,0 +1,14 @@
+{
+  "event_id": "evt_demo_004",
+  "property_id": "villa_adriatic_01",
+  "booking_id": "BK-2026-1004",
+  "guest_name": "David Miller",
+  "guest_email": "david.miller@example.com",
+  "rating": 2,
+  "feedback_text": "No hot water on the first morning and loud hallway noise at 2am.",
+  "language": "en",
+  "channel": "webform",
+  "review_invite_consent": false,
+  "contact_consent": true,
+  "submitted_at": "2026-12-20T13:10:00Z"
+}

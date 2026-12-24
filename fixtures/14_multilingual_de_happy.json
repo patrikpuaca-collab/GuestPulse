@@ -1,0 +1,13 @@
+{
+  "event_id": "evt_demo_de_014",
+  "property_id": "villa_adriatic_01",
+  "booking_id": "BK-2026-1014",
+  "guest_name": "Lukas Müller",
+  "guest_email": "lukas.mueller@example.com",
+  "rating": 5,
+  "feedback_text": "Sehr sauberes Zimmer, tolles Frühstück und freundliches Personal. Danke!",
+  "channel": "email",
+  "review_invite_consent": true,
+  "contact_consent": false,
+  "submitted_at": "2026-12-20T17:00:00Z"
+}

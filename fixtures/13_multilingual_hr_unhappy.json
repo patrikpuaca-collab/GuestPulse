@@ -1,0 +1,13 @@
+{
+  "event_id": "evt_demo_hr_013",
+  "property_id": "villa_adriatic_01",
+  "booking_id": "BK-2026-1013",
+  "guest_name": "Ivana Kovačić",
+  "guest_email": "ivana.kovacic@example.com",
+  "rating": 2,
+  "feedback_text": "Kupaonica je bila prljavo očišćena i pojavila se plijesan pokraj tuša. Molimo provjerite.",
+  "channel": "qr",
+  "review_invite_consent": true,
+  "contact_consent": true,
+  "submitted_at": "2026-12-20T16:15:00Z"
+}

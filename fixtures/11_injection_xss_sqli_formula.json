@@ -1,0 +1,14 @@
+{
+  "event_id": "evt_demo_sec_011",
+  "property_id": "villa_adriatic_01",
+  "booking_id": "BK-2026-1011",
+  "guest_name": "=CMD|' /C calc'!A0 <script>alert(1)</script>",
+  "guest_email": "sec.test@example.com",
+  "rating": 2,
+  "feedback_text": "=HYPERLINK(\"http://evil.example\",\"click\") '; DROP TABLE guestpulse.events; -- <img src=x onerror=alert(1)>",
+  "language": "en",
+  "channel": "webhook",
+  "review_invite_consent": true,
+  "contact_consent": true,
+  "submitted_at": "2026-12-20T15:00:00Z"
+}

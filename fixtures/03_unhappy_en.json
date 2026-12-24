@@ -1,0 +1,14 @@
+{
+  "event_id": "evt_demo_003",
+  "property_id": "villa_adriatic_01",
+  "booking_id": "BK-2026-1003",
+  "guest_name": "Hannah Novak",
+  "guest_email": "hannah.novak@example.com",
+  "rating": 1,
+  "feedback_text": "Dirty bathroom with visible mold near the shower and a broken lock on the balcony door. Unsafe stay.",
+  "language": "en",
+  "channel": "qr",
+  "review_invite_consent": true,
+  "contact_consent": true,
+  "submitted_at": "2026-12-20T12:00:00Z"
+}

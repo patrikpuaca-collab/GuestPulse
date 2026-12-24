@@ -1,0 +1,13 @@
+{
+  "event_id": "evt_demo_ja_016",
+  "property_id": "villa_adriatic_01",
+  "booking_id": "BK-2026-1016",
+  "guest_name": "佐藤花子",
+  "guest_email": "hanako.sato@example.com",
+  "rating": 4,
+  "feedback_text": "部屋はとても清潔で、海が見える景色が素晴らしかったです。ありがとうございました。",
+  "channel": "qr",
+  "review_invite_consent": true,
+  "contact_consent": true,
+  "submitted_at": "2026-12-20T19:00:00Z"
+}
