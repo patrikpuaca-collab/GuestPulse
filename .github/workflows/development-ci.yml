@@ -1,0 +1,51 @@
+name: GuestPulse development checks
+on:
+  push:
+    branches: ['dev/**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tests/validate_guestpulse.py
+      - run: node tests/validate_offline.cjs
+      - run: python3 -m py_compile scripts/live_integration_test.py
+      - run: bash -n scripts/import_workflows.sh && bash -n docker/postgres/init/01-init-dbs.sh
+  stack-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: offline
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate ephemeral test secrets
+        run: |
+          python3 - <<'PY'
+          import re, secrets
+          from pathlib import Path
+          s = Path('.env.example').read_text()
+          s = re.sub(r'(?m)(^\w+=)REPLACE_WITH_[A-Z0-9_]+$', lambda m: m[1]+secrets.token_hex(32), s)
+          Path('.env').write_text(s)
+          PY
+      - name: Validate compose and start isolated stack
+        run: |
+          docker compose config --quiet
+          docker compose up -d --wait --wait-timeout 240 postgres mailpit n8n
+          docker compose ps
+      - name: Verify database and local endpoints
+        run: |
+          docker compose exec -T postgres psql -U postgres -d guestpulse -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM guestpulse.events;'
+          curl --fail --silent --show-error http://localhost:5678/healthz >/dev/null
+          curl --fail --silent --show-error http://localhost:8025/ >/dev/null
+      - name: Verify inactive workflow import
+        run: |
+          bash scripts/import_workflows.sh
+          docker compose exec -T n8n n8n list:workflow
+      - name: Remove disposable CI containers and volumes
+        if: always()
+        run: docker compose down -v --remove-orphans
