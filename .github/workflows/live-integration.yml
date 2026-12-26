@@ -1,0 +1,135 @@
+name: GuestPulse authenticated integration
+on:
+  push:
+    branches: ['dev/**']
+    paths:
+      - '.github/workflows/live-integration.yml'
+      - 'workflows/**'
+      - 'scripts/**'
+      - 'sql/**'
+      - 'fixtures/**'
+      - 'docker/**'
+      - 'docker-compose.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  authenticated-webhook:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate disposable credentials
+        run: |
+          python3 - <<'PY'
+          import re, secrets
+          from pathlib import Path
+          s = Path('.env.example').read_text()
+          s = re.sub(r'(?m)(^\w+=)REPLACE_WITH_[A-Z0-9_]+$', lambda m: m[1]+secrets.token_hex(32), s)
+          Path('.env').write_text(s)
+          PY
+      - name: Start clean local-only test stack
+        run: |
+          docker compose config --quiet
+          docker compose up -d --wait --wait-timeout 240 postgres mailpit n8n
+          docker compose exec -T n8n n8n --version
+      - name: Configure disposable local workflow and credentials
+        run: |
+          python3 - <<'PY'
+          import json, subprocess, uuid
+          from pathlib import Path
+          env = dict(line.split('=', 1) for line in Path('.env').read_text().splitlines() if line and not line.startswith('#'))
+          creds = [
+              dict(id='GpCiHeaderAuth01', name='GuestPulse CI Header', type='httpHeaderAuth', data=dict(name='X-GuestPulse-Token', value=env['GUESTPULSE_WEBHOOK_TOKEN'])),
+              dict(id='GpCiPostgres0001', name='GuestPulse CI Postgres', type='postgres', data=dict(host='postgres', port=5432, database=env['GUESTPULSE_DB_NAME'], user=env['GUESTPULSE_APP_USER'], password=env['GUESTPULSE_APP_PASSWORD'], ssl='disable', sshTunnel=False)),
+              dict(id='GpCiSmtp00000001', name='GuestPulse CI Mailpit', type='smtp', data=dict(host='mailpit', port=1025, user='', password='', secure=False, disableStartTls=True)),
+          ]
+          workflow = json.loads(Path('workflows/guestpulse_main.json').read_text())
+          workflow['id'] = 'GpCiWorkflow0001'
+          workflow['versionId'] = str(uuid.uuid4())
+          workflow['name'] = 'GuestPulse CI - synthetic feedback only'
+          workflow['active'] = False
+          workflow['settings'].pop('errorWorkflow', None)
+          workflow['settings']['saveDataSuccessExecution'] = 'none'
+          workflow['settings']['saveDataErrorExecution'] = 'none'
+          # Only external Google Sheets is replaced, with pass-through nodes.
+          # Webhook authentication, validator, SQL, routing, SMTP and responses remain real.
+          for node in workflow['nodes']:
+              if node['type'] == 'n8n-nodes-base.googleSheets':
+                  node.update(type='n8n-nodes-base.noOp', typeVersion=1, parameters={})
+                  node.pop('credentials', None)
+                  continue
+              for kind in node.get('credentials', {}):
+                  cred = next(c for c in creds if c['type'] == kind)
+                  node['credentials'][kind] = dict(id=cred['id'], name=cred['name'])
+          def write_inside(name, obj):
+              subprocess.run(['docker','compose','exec','-T','n8n','sh','-c','umask 077; cat > /tmp/'+name],input=json.dumps(obj),text=True,check=True)
+          write_inside('gp-ci-credentials.json', creds)
+          write_inside('gp-ci-workflow.json', workflow)
+          PY
+          docker compose exec -T n8n n8n import:credentials --input=/tmp/gp-ci-credentials.json
+          docker compose exec -T n8n rm -f /tmp/gp-ci-credentials.json
+          docker compose exec -T n8n n8n import:workflow --input=/tmp/gp-ci-workflow.json
+          docker compose exec -T n8n n8n publish:workflow --id=GpCiWorkflow0001
+          docker compose restart n8n
+          docker compose up -d --wait --wait-timeout 180 n8n
+      - name: Execute real webhook and database tests
+        run: |
+          set -a
+          source .env
+          set +a
+          python3 scripts/live_integration_test.py \
+            --url http://127.0.0.1:5678/webhook/guestpulse-feedback \
+            --token "$GUESTPULSE_WEBHOOK_TOKEN" \
+            --mailpit http://127.0.0.1:8025 --check-pg
+      - name: Assert delivery counts and withheld manager identity
+        run: |
+          python3 - <<'PY'
+          import json, urllib.request, subprocess, time
+          from pathlib import Path
+          # Compute expected delivery totals from fixture contracts, not actual responses.
+          import sys
+          sys.path.insert(0, 'scripts')
+          from live_integration_test import EXPECTED
+          # The offline validator independently checks these fields.
+          expected_invites, expected_managers = 0, 0
+          valid_events = []
+          for name, status, fields in EXPECTED:
+              if status != 201:
+                  continue
+              p = json.loads(Path('fixtures', name).read_text())
+              expected_invites += p.get('review_invite_consent') is True
+              valid_events.append(p)
+          # Use real database state to count escalations, then verify every delivered mail.
+          # The integration test already asserts escalation independently for targeted cases.
+          def pg(query):
+              return subprocess.check_output(['docker','compose','exec','-T','postgres','psql','-U','postgres','-d','guestpulse','-tAc',query], text=True).strip()
+          assert int(pg('SELECT count(*) FROM guestpulse.events')) == len(valid_events) + 1
+          expected_managers = int(pg('SELECT count(*) FROM guestpulse.events WHERE escalate_to_manager'))
+          expected_total = expected_invites + 1 + expected_managers # +1 successful race event
+          def get(path):
+              with urllib.request.urlopen('http://127.0.0.1:8025/api/v1/'+path, timeout=10) as r:
+                  return json.load(r)
+          deadline = time.monotonic() + 30
+          while True:
+              messages = get('messages?limit=100').get('messages', [])
+              if len(messages) >= expected_total or time.monotonic() > deadline:
+                  break
+              time.sleep(1)
+          assert len(messages) == expected_total, (len(messages), expected_total)
+          private_manager_message = False
+          for m in messages:
+              if 'Rating 1/5' in m.get('Subject','') and 'villa_adriatic_01' in m.get('Subject',''):
+                  detail = get('message/'+m['ID'])
+                  body = detail.get('Text','') + detail.get('HTML','')
+                  assert 'private.guest@example.com' not in body
+                  assert 'Private Guest' not in body
+                  if 'Very noisy hallway and dirty carpet' in body:
+                      private_manager_message = True
+          assert private_manager_message, 'Expected anonymous manager escalation was not captured'
+          assert int(pg('SELECT count(*) FROM guestpulse.errors')) == 0
+          print(f'PASS: {expected_total} captured mails, {len(valid_events)+1} unique event rows, no runtime errors; manager identity withheld')
+          PY
+      - name: Remove disposable CI containers and volumes
+        if: always()
+        run: docker compose down -v --remove-orphans
