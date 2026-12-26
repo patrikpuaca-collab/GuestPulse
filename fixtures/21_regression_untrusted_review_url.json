@@ -1,0 +1,8 @@
+{
+  "event_id": "evt_demo_reg_021",
+  "property_id": "villa_adriatic_01",
+  "guest_email": "phish.test@example.com",
+  "rating": 5,
+  "review_url": "https://evil-phishing.example/login",
+  "review_invite_consent": true
+}
