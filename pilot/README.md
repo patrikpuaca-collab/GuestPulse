@@ -1,3 +1,88 @@
-# GuestPulse Sprint 9
+# GuestPulse Sprint 9 — local QR feedback pilot
 
-Local synthetic feedback pilot. Full setup guide follows with implementation.
+**Development only.** Fictional properties, fictional feedback, no public hosting,
+no real guest emails. The demo mode validates requests without storage or sending.
+
+## Try the guest form on your PC
+
+From the repository root:
+
+```powershell
+python pilot/server.py
+```
+
+Open [Villa Adriatic test form](http://127.0.0.1:8766/feedback?property=villa_adriatic_01).
+Other fictional property IDs are listed in `pilot/properties.json`. The form is mobile
+responsive, with English/Croatian labels and six feedback language choices for
+the existing workflow. Consent is independent of rating, with both choices off
+by default. A missing or unknown property link cannot submit.
+
+## Generate printable QR test cards
+
+Install the **optional free** ReportLab package from PyPI, then generate cards:
+
+```powershell
+python -m pip install reportlab
+python pilot/qr_cards.py
+```
+
+Open `guestpulse-test-qr-cards.html` in your browser and print to PDF if needed.
+Each property has its own QR and readable URL. QR generation is local; no API
+or third-party QR service. The default loopback URL is accessible only on the
+computer running the form. It **will not work on a guest's phone**. Do not
+distribute these cards. The generator can encode a future HTTPS origin using
+`--base-url`, but it does not deploy or make that origin accessible.
+
+## Full synthetic integration (local disposable stack)
+
+Use ONLY the n8n stack configured with Mailpit, and synthetic fixture data.
+Verify the imported workflow's SMTP uses Mailpit and no real external Sheets
+or email integrations are connected. Set the actual test webhook token in the
+process environment (do not put it in a command history or in the browser):
+
+```powershell
+python pilot/server.py --live-test
+```
+
+This mode forwards to the fixed loopback n8n webhook. Set
+`GUESTPULSE_WEBHOOK_TOKEN` securely before starting, and use `--n8n-port` if
+necessary. The guest browser never receives the token. Only
+`@example.invalid` email addresses are accepted, and only if a consent is
+selected. Without either consent the gateway uses a stable, reserved synthetic
+alias to satisfy the existing required-email database schema. This is not a
+claim of anonymity for real guest text. On ambiguous failures the UI retries
+the same event ID, allowing the existing n8n/SQL deduplication to suppress
+duplicates. Demo mode does not retain or deduplicate events.
+
+## Hotel onboarding checklist (before a real pilot)
+
+- Obtain permission from a property contact; agree on a limited trial, owner,
+  accessibility needs, language coverage and evaluation metrics.
+- Confirm property routing, actual review URL, correct manager mailbox,
+  and a dedicated SMTP sender. Configure per-property routing with authenticated
+  management access; the fictional allowlist is not a multi-tenant control.
+- Design real privacy notice, lawful basis, retention and deletion process,
+  and optional email storage rather than synthetic aliases. Review free-text
+  handling, raw execution retention, data processor agreements and consent
+  wording with the property. Do not claim GDPR compliance merely from this demo.
+- Deploy a separate HTTPS guest gateway, implement rate limiting, bot/spam
+  controls, request size/timeouts, monitoring, abuse handling, and management
+  authentication. Never expose the local n8n or dashboard ports.
+- Verify mobile QR scanning and accessibility on actual devices; print only
+  after the secure deployed URL and property route have been tested.
+- Agree on staff responsibility for urgent feedback (not an emergency service),
+  test low and high ratings with and without consent, and verify equal public
+  review eligibility. No guest outreach or live data before sign-off.
+- Start with a supervised, short pilot and measure submission success, duplicate
+  rate, staff response time and opt-in rates. Do not promise ratings or revenue.
+
+## Verification
+
+```bash
+python -m unittest discover -s pilot -p 'test_pilot.py'
+node --check pilot/feedback.js
+```
+
+QR matrix tests skip if ReportLab is absent. Scanner/device verification and
+visual browser testing are separate checks. The local server intentionally
+binds to loopback and is not production-ready or designed for public traffic.
