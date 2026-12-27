@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """GuestPulse local-only, synthetic feedback pilot. No production hosting."""
 import argparse
+from collections import deque
+import math
+import threading
+import time
 import datetime as dt
 import json
 import os
@@ -10,7 +14,7 @@ import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent
 PROPERTIES = json.loads((ROOT / "properties.json").read_text(encoding="utf-8"))
@@ -58,6 +62,98 @@ def payload(data):
             "guest_name": "Guest", "channel": "qr", "review_invite_consent": invite,
             "contact_consent": contact, "submitted_at": dt.datetime.now(dt.timezone.utc).isoformat()}
 
+MAX_BODY = 32768
+MAX_UPSTREAM = 65536
+
+def strict_json(raw):
+    """Reject duplicate keys, nonstandard numeric values and non-object input."""
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("Duplicate JSON key")
+            result[key] = value
+        return result
+    def invalid_constant(value):
+        raise ValueError("Invalid JSON constant")
+    try:
+        result = json.loads(raw.decode("utf-8"), object_pairs_hook=unique, parse_constant=invalid_constant)
+    except RecursionError:
+        raise ValueError("JSON too deeply nested") from None
+    if not isinstance(result, dict):
+        raise ValueError("Expected object")
+    pending = [(result, 0)]
+    while pending:
+        node, depth = pending.pop()
+        if depth > 12:
+            raise ValueError("JSON too deeply nested")
+        if isinstance(node, dict):
+            pending.extend((v, depth + 1) for v in node.values())
+        elif isinstance(node, list):
+            pending.extend((v, depth + 1) for v in node)
+    return result
+
+class RateBudget:
+    """Bounded sliding window for this local-only server; never trusts forwarded IPs."""
+    def __init__(self, limit=60, window=60, clock=time.monotonic):
+        if type(limit) is not int or limit < 1 or window <= 0:
+            raise ValueError("Invalid rate limit")
+        self.limit, self.window, self.clock = limit, window, clock
+        self.hits = deque()
+        self.lock = threading.Lock()
+
+    def acquire(self):
+        with self.lock:
+            now = self.clock()
+            while self.hits and self.hits[0] <= now - self.window:
+                self.hits.popleft()
+            if len(self.hits) >= self.limit:
+                return max(1, math.ceil(self.hits[0] + self.window - now))
+            self.hits.append(now)
+            return 0
+
+class BoundedServer(ThreadingHTTPServer):
+    """Local admission cap; no unbounded thread creation on concurrent connections."""
+    daemon_threads = True
+    request_queue_size = 16
+    def __init__(self, address, handler, *, max_workers=8, rate_limit=60):
+        if not 1 <= max_workers <= 64:
+            raise ValueError("Invalid worker count")
+        self.slots = threading.BoundedSemaphore(max_workers)
+        self.budget = RateBudget(rate_limit)
+        super().__init__(address, handler)
+
+    def handle_error(self, request, client_address):
+        # Avoid dumping request-related exception details to local logs.
+        return
+
+    def get_request(self):
+        connection, address = super().get_request()
+        # Inactivity timeout, including initial request headers. Not a total deadline.
+        connection.settimeout(5)
+        return connection, address
+
+    def process_request(self, request, address):
+        if not self.slots.acquire(blocking=False):
+            try:
+                request.sendall(b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nRetry-After: 2\r\nCache-Control: no-store\r\nContent-Length: 0\r\n\r\n")
+            except OSError:
+                pass
+            finally:
+                self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, address)
+        except BaseException:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request, address):
+        try:
+            super().process_request_thread(request, address)
+        finally:
+            self.slots.release()
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
@@ -69,7 +165,10 @@ def forward(event, token, port):
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
     with opener.open(req, timeout=20) as res:
         status = res.status
-        body = json.loads(res.read(65537))
+        raw = res.read(MAX_UPSTREAM + 1)
+        if len(raw) > MAX_UPSTREAM:
+            raise ValueError("Upstream response too large")
+        body = strict_json(raw)
     if status == 201 and body.get("status") == "processed":
         return "processed"
     if status == 200 and body.get("status") == "duplicate_suppressed":
@@ -83,13 +182,21 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         return
 
-    def send(self, code, body, content_type="application/json"):
+    def version_string(self):
+        return "GuestPulse-local"
+
+    def send(self, code, body, content_type="application/json", retry_after=None):
         if isinstance(body, dict):
             body = json.dumps(body).encode()
         self.send_response(code)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.close_connection = True
+        if retry_after is not None:
+            self.send_header("Retry-After", str(retry_after))
+        self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Frame-Options", "DENY")
@@ -99,7 +206,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def local(self):
         port = self.server.server_address[1]
-        if self.headers.get("Host") not in (f"127.0.0.1:{port}", f"localhost:{port}") or self.headers.get("Sec-Fetch-Site") == "cross-site":
+        hosts = self.headers.get_all("Host", [])
+        fetch_sites = self.headers.get_all("Sec-Fetch-Site", [])
+        forwarded = any(k.lower() == "forwarded" or k.lower().startswith("x-forwarded-") for k in self.headers.keys())
+        if len(hosts) != 1 or hosts[0] not in (f"127.0.0.1:{port}", f"localhost:{port}") or len(fetch_sites) > 1 or "cross-site" in fetch_sites or forwarded:
             self.send(403, {"error": "Local access only"})
             return False
         return True
@@ -107,7 +217,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.local():
             return
-        path = urlsplit(self.path).path
+        try:
+            path = urlsplit(self.path).path
+        except ValueError:
+            self.send(400, {"error": "Invalid path"})
+            return
         if path == "/api/properties":
             self.send(200, {"properties": PROPERTIES, "mode": "synthetic-live" if self.token else "demo"})
         elif path in ASSETS:
@@ -122,15 +236,27 @@ class Handler(BaseHTTPRequestHandler):
         if self.path != "/api/feedback":
             self.send(404, {"error": "Not found"})
             return
-        if self.headers.get("Origin") != "http://" + self.headers["Host"]:
+        if self.headers.get_all("Origin", []) != ["http://" + self.headers["Host"]]:
             self.send(403, {"error": "Same-origin POST only"})
             return
+        budget = getattr(self.server, "budget", None)
+        retry = budget.acquire() if budget else 0
+        if retry:
+            self.send(429, {"error": "Local request limit reached. Retry the same submission later."}, retry_after=retry)
+            return
         try:
-            length = int(self.headers.get("Content-Length", "0"))
-            if not 0 < length <= 32768 or self.headers.get("Transfer-Encoding") or self.headers.get_content_type() != "application/json":
-                raise ValueError("Invalid body")
+            lengths = self.headers.get_all("Content-Length", [])
+            types = self.headers.get_all("Content-Type", [])
+            if len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,5}", lengths[0]) or self.headers.get_all("Transfer-Encoding") or self.headers.get_all("Content-Encoding") or len(types) != 1 or self.headers.get_content_type() != "application/json":
+                raise ValueError("Invalid body framing")
+            length = int(lengths[0])
+            if not 0 < length <= MAX_BODY:
+                raise ValueError("Invalid body size")
             self.connection.settimeout(5)
-            event = payload(json.loads(self.rfile.read(length)))
+            raw = self.rfile.read(length)
+            if len(raw) != length:
+                raise ValueError("Truncated body")
+            event = payload(strict_json(raw))
         except (ValueError, TypeError, OSError):
             self.send(400, {"error": "Invalid feedback. Check property, rating, length, consent and fictional email."})
             return
@@ -158,7 +284,7 @@ def main():
             parser.error("Set the actual local webhook token in the environment first")
         Handler.token = token
     Handler.n8n_port = args.n8n_port
-    with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
+    with BoundedServer(("127.0.0.1", args.port), Handler) as server:
         print(f"GuestPulse local pilot: http://127.0.0.1:{args.port}/feedback (synthetic only)", flush=True)
         try:
             server.serve_forever()

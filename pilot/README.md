@@ -86,3 +86,14 @@ node --check pilot/feedback.js
 QR matrix tests skip if ReportLab is absent. Scanner/device verification and
 visual browser testing are separate checks. The local server intentionally
 binds to loopback and is not production-ready or designed for public traffic.
+
+## Sprint 10 — local security checks
+
+The synthetic gateway has bounded workers and a global local submission
+rate limit, strict request framing, duplicate-key rejection and safe upstream
+response limits. Forwarded proxy headers are deliberately rejected. Use
+`python pilot/preflight.py` to validate the resolved local Compose config without
+printing secrets; use `python -m unittest discover -s pilot -p 'test_*.py'` to
+run all pilot/security regression tests. See [deployment readiness gates](DEPLOYMENT.md)
+for blockers before any real guest use. The loopback server is not production
+authentication or an Internet-facing deployment.

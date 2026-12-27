@@ -28,6 +28,7 @@ el('form').addEventListener('submit',async e=>{
  el('fields').disabled=true;el('submit').disabled=true;el('status').textContent='Submitting test…';
  try{
   const r=await fetch('/api/feedback',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(pending),signal:AbortSignal.timeout(25000)});
+  if(r.status===429||r.status===503){el('status').textContent='Local service busy. Wait before retrying the same submission.';el('submit').textContent='Retry same submission';return;}
   const d=await r.json();
   if(r.status===400){pending=null;el('fields').disabled=false;el('status').textContent=d.error;return;}
   if(!r.ok||!['demo','processed','duplicate_suppressed'].includes(d.status))throw Error();
