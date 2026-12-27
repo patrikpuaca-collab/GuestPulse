@@ -21,6 +21,11 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - name: Run offline dashboard tests
+        run: |
+          python3 -m unittest discover -s dashboard -p 'test_server.py'
+          node --check dashboard/app.js
+          node dashboard/test_app.cjs
       - name: Generate disposable credentials
         run: |
           python3 - <<'PY'
@@ -28,6 +33,8 @@ jobs:
           from pathlib import Path
           s = Path('.env.example').read_text()
           s = re.sub(r'(?m)(^\w+=)REPLACE_WITH_[A-Z0-9_]+$', lambda m: m[1]+secrets.token_hex(32), s)
+          # Pin the previously tested n8n release for reproducible CI.
+          s = re.sub(r'(?m)^N8N_VERSION=.*$', 'N8N_VERSION=3.7.6', s)
           Path('.env').write_text(s)
           PY
       - name: Start clean local-only test stack
@@ -69,7 +76,19 @@ jobs:
           write_inside('gp-ci-credentials.json', creds)
           write_inside('gp-ci-workflow.json', workflow)
           PY
-          docker compose exec -T n8n n8n import:credentials --input=/tmp/gp-ci-credentials.json
+          # A healthy HTTP endpoint may precede encryption-key initialization.
+          # Retry only on that observed transient error; fail immediately otherwise.
+          for attempt in 1 2 3 4 5 6; do
+            if output=$(docker compose exec -T n8n n8n import:credentials --input=/tmp/gp-ci-credentials.json 2>&1); then
+              printf '%s\n' "$output"
+              break
+            fi
+            printf '%s\n' "$output"
+            if [[ "$attempt" == 6 ]] || ! grep -Fq 'No active encryption key found' <<< "$output"; then
+              exit 1
+            fi
+            sleep 10
+          done
           docker compose exec -T n8n rm -f /tmp/gp-ci-credentials.json
           docker compose exec -T n8n n8n import:workflow --input=/tmp/gp-ci-workflow.json
           docker compose exec -T n8n n8n publish:workflow --id=GpCiWorkflow0001
@@ -134,9 +153,6 @@ jobs:
           PY
       - name: Verify dashboard against live database
         run: |
-          python3 -m unittest discover -s dashboard -p 'test_server.py'
-          node --check dashboard/app.js
-          node dashboard/test_app.cjs
           python3 dashboard/server.py --live --port 8765 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true' EXIT
