@@ -29,7 +29,7 @@ jobs:
           node dashboard/test_app.cjs
           node --check dashboard/assistant.js
           node dashboard/test_assistant.cjs
-          python3 -m unittest discover -s pilot -p 'test_pilot.py'
+          python3 -m unittest discover -s pilot -p 'test_*.py'
           node --check pilot/feedback.js
       - name: Generate disposable credentials
         run: |
@@ -42,6 +42,8 @@ jobs:
           s = re.sub(r'(?m)^N8N_VERSION=.*$', 'N8N_VERSION=3.7.6', s)
           Path('.env').write_text(s)
           PY
+      - name: Check resolved local deployment safety
+        run: python3 pilot/preflight.py
       - name: Start clean local-only test stack
         run: |
           docker compose config --quiet
