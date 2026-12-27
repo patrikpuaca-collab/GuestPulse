@@ -96,6 +96,28 @@ jobs:
           docker compose exec -T n8n n8n publish:workflow --id=GpCiWorkflow0001
           docker compose restart n8n
           docker compose up -d --wait --wait-timeout 180 n8n
+      - name: Wait for authenticated webhook registration
+        run: |
+          python3 - <<'PYREADY'
+          import time, urllib.request, urllib.error
+          url = 'http://127.0.0.1:5678/webhook/guestpulse-feedback'
+          req = urllib.request.Request(url, data=b'{}', headers={'Content-Type':'application/json','X-GuestPulse-Token':'invalid-readiness-token'})
+          for _ in range(30):
+              try:
+                  with urllib.request.urlopen(req, timeout=5) as response:
+                      raise RuntimeError(f'Unauthenticated request unexpectedly returned {response.status}')
+              except urllib.error.HTTPError as error:
+                  if error.code in (401, 403):
+                      print('Authenticated webhook is registered')
+                      break
+                  if error.code != 404:
+                      raise
+              except urllib.error.URLError:
+                  pass
+              time.sleep(2)
+          else:
+              raise RuntimeError('Authenticated webhook registration did not become ready')
+          PYREADY
       - name: Execute real webhook and database tests
         run: |
           set -a
