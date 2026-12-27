@@ -10,6 +10,8 @@ on:
       - 'fixtures/**'
       - 'docker/**'
       - 'docker-compose.yml'
+      - '.env.example'
+      - 'dashboard/**'
   workflow_dispatch:
 permissions:
   contents: read
@@ -130,6 +132,34 @@ jobs:
           assert int(pg('SELECT count(*) FROM guestpulse.errors')) == 0
           print(f'PASS: {expected_total} captured mails, {len(valid_events)+1} unique event rows, no runtime errors; manager identity withheld')
           PY
+      - name: Verify dashboard against live database
+        run: |
+          python3 -m unittest discover -s dashboard -p 'test_server.py'
+          node --check dashboard/app.js
+          node dashboard/test_app.cjs
+          python3 dashboard/server.py --live --port 8765 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          python3 - <<'PYTEST'
+          import json, time, urllib.request
+          for _ in range(20):
+              try:
+                  with urllib.request.urlopen('http://127.0.0.1:8765/api/summary', timeout=20) as r:
+                      data = json.load(r)
+                  break
+              except OSError:
+                  time.sleep(1)
+          else:
+              raise RuntimeError('Dashboard API did not become ready')
+          # Fixture dates may be outside the current 90-day window on future reruns.
+          # Compare the API with the real database over the same UTC window.
+          import subprocess
+          query = "SELECT count(*) FROM guestpulse.events WHERE submitted_at >= (CURRENT_DATE - INTERVAL '89 days') AND submitted_at < (CURRENT_DATE + INTERVAL '1 day');"
+          expected = int(subprocess.check_output(['docker','compose','exec','-T','postgres','psql','-U','postgres','-d','guestpulse','-tAc',query], text=True))
+          assert sum(row['count'] for row in data['rows']) == expected
+          assert all(set(row) == {'day','property_id','rating','sentiment','urgent','escalated','eligible','language','count'} for row in data['rows'])
+          print(f'PASS dashboard live aggregate API: {expected} in-window rows, no guest identity fields')
+          PYTEST
       - name: Remove disposable CI containers and volumes
         if: always()
         run: docker compose down -v --remove-orphans
