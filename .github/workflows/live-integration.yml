@@ -12,6 +12,7 @@ on:
       - 'docker-compose.yml'
       - '.env.example'
       - 'dashboard/**'
+      - 'pilot/**'
   workflow_dispatch:
 permissions:
   contents: read
@@ -28,6 +29,8 @@ jobs:
           node dashboard/test_app.cjs
           node --check dashboard/assistant.js
           node dashboard/test_assistant.cjs
+          python3 -m unittest discover -s pilot -p 'test_pilot.py'
+          node --check pilot/feedback.js
       - name: Generate disposable credentials
         run: |
           python3 - <<'PY'
@@ -213,6 +216,49 @@ jobs:
           print(f'PASS monthly report: {expected_month} December rows, topic counts and no guest identity fields')
 
           PYTEST
+      - name: Verify synthetic QR feedback gateway
+        run: |
+          set -a
+          source .env
+          set +a
+          python3 pilot/server.py --live-test --port 8766 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          python3 - <<'PYPILOT'
+          import json, time, urllib.request, urllib.error, subprocess, uuid
+          base = 'http://127.0.0.1:8766'
+          for _ in range(20):
+              try:
+                  with urllib.request.urlopen(base+'/api/properties', timeout=5) as r:
+                      assert json.load(r)['mode'] == 'synthetic-live'
+                  break
+              except OSError:
+                  time.sleep(1)
+          else:
+              raise RuntimeError('Pilot server unavailable')
+          def send(data, origin=base):
+              req=urllib.request.Request(base+'/api/feedback',json.dumps(data).encode(),{'Content-Type':'application/json','Origin':origin})
+              try:
+                  with urllib.request.urlopen(req,timeout=25) as r:
+                      return r.status,json.load(r)
+              except urllib.error.HTTPError as e:
+                  return e.code,json.load(e)
+          event=str(uuid.uuid4())
+          p=dict(property_id='villa_adriatic_01',event_id=event,rating=5,feedback_text='Fictional QR pilot happy stay',language='en',guest_email='',review_invite_consent=False,contact_consent=False)
+          assert send(p,'https://evil.example')[0] == 403
+          assert send(dict(p,property_id='unknown'))[0] == 400
+          assert send(dict(p,guest_email='real@example.com'))[0] == 400
+          assert send(p)[0] == 201
+          code, body=send(p)
+          assert code == 200 and body['status'] == 'duplicate_suppressed'
+          def pg(query):
+              return subprocess.check_output(['docker','compose','exec','-T','postgres','psql','-U','postgres','-d','guestpulse','-tAc',query],text=True).strip()
+          assert pg("SELECT count(*) FROM guestpulse.events WHERE client_event_id = 'pilot-"+event+"';") == '1'
+          fields=pg("SELECT channel,guest_email,review_invite_consent,contact_consent FROM guestpulse.events WHERE client_event_id = 'pilot-"+event+"';")
+          assert fields == 'qr|pilot-'+event.replace('-','')+'@example.invalid|f|f',fields
+          print('PASS synthetic QR gateway: property validation, origin rejection, no-consent alias, real webhook and duplicate suppression')
+          PYPILOT
       - name: Remove disposable CI containers and volumes
         if: always()
         run: docker compose down -v --remove-orphans
+
