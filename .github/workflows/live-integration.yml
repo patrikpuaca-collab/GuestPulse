@@ -26,6 +26,8 @@ jobs:
           python3 -m unittest discover -s dashboard -p 'test_server.py'
           node --check dashboard/app.js
           node dashboard/test_app.cjs
+          node --check dashboard/assistant.js
+          node dashboard/test_assistant.cjs
       - name: Generate disposable credentials
         run: |
           python3 - <<'PY'
@@ -175,6 +177,19 @@ jobs:
           assert sum(row['count'] for row in data['rows']) == expected
           assert all(set(row) == {'day','property_id','rating','sentiment','urgent','escalated','eligible','language','count'} for row in data['rows'])
           print(f'PASS dashboard live aggregate API: {expected} in-window rows, no guest identity fields')
+          with urllib.request.urlopen('http://127.0.0.1:8765/api/monthly?month=2026-12&source=local', timeout=20) as r:
+              monthly = json.load(r)
+          expected_month = int(subprocess.check_output(['docker','compose','exec','-T','postgres','psql','-U','postgres','-d','guestpulse','-tAc', "SELECT count(*) FROM guestpulse.events WHERE submitted_at >= '2026-12-01T00:00:00Z' AND submitted_at < '2027-01-01T00:00:00Z';"], text=True))
+          assert monthly['source'] == 'local'
+          assert sum(row['feedback_count'] for row in monthly['rows']) == expected_month
+          topics = {'cleanliness','noise','maintenance','service','wifi','food'}
+          fields = {'property_id','feedback_count','average_rating','positive','escalated','urgent'} | topics
+          assert all(set(row) == fields for row in monthly['rows'])
+          assert sum(row['cleanliness'] for row in monthly['rows']) >= 3
+          assert sum(row['noise'] for row in monthly['rows']) >= 2
+          assert sum(row['maintenance'] for row in monthly['rows']) >= 1
+          print(f'PASS monthly report: {expected_month} December rows, topic counts and no guest identity fields')
+
           PYTEST
       - name: Remove disposable CI containers and volumes
         if: always()
