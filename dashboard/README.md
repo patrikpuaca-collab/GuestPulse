@@ -47,3 +47,53 @@ live mode, protected file paths, mocked live responses, and aggregate-only SQL. 
 integration requires a separate run against the actual stack.
 
 The JavaScript regression suite exercises calculations, filters, CSV scope, fallback and switching modes with a DOM stub; it is not a visual browser test.
+
+## Sprint 8 — Review assistant and monthly reports
+
+Open **Review assistant** in the sidebar. Select a language (English, Croatian,
+German, Italian, Spanish, Japanese), rating and broad topics. Free multilingual
+templates are the default, not an AI model. The draft is editable; changing
+anything resets approval. The copy button requires manual approval. There is
+no sending, publishing, persistence, or connection to review platforms.
+
+### Optional local AI
+
+Start your already configured Ollama instance (or the existing optional Compose
+profile) and pull a local model, then run:
+
+```bash
+python dashboard/server.py --live --ollama-model qwen3:4b
+```
+
+Select **Optional local Ollama** in the assistant. The model receives only a rating,
+language code and fixed topic categories, never guest names, email, review text
+or booking identifiers. The endpoint is fixed to 127.0.0.1 and does not follow
+redirects or use an HTTP proxy. If the local model is disabled, unavailable or
+returns invalid output, the assistant substitutes a labeled template. Actual
+model quality and performance need a local Ollama test; all drafts need review.
+No cloud API key or paid AI subscription is required.
+
+### Monthly reporting and scheduling
+
+The page defaults to the previous calendar month and fictional data. To use
+stored feedback, launch with `--live` and choose **Local database**. PostgreSQL
+matches fixed multilingual keywords in reviews with ratings 1–3, counts each
+event at most once per topic, and returns aggregate counts (not guest text).
+Mentions may overlap, miss synonyms or misclassify context: they are **not**
+verified complaints. Matches for Wi-Fi and food are particularly broad.
+Urgent and escalation numbers are stored flags, not open tickets or deliveries.
+Current-month results can be incomplete. The displayed overall average is
+approximate, because the per-property averages have been rounded.
+
+For a monthly scheduled job, run this from the repository root on the first day
+of each month, with an appropriate local/private output destination:
+
+```bash
+python dashboard/report.py > monthly-report.txt
+```
+
+The previous UTC calendar month is automatically selected. To test without
+Docker or choose a specific month: `python dashboard/report.py --demo --month 2026-11`.
+Add `--json` for machine-readable output. No automatic email or OS scheduler is
+installed by this preview; configure your own scheduler and private output path.
+The local-only access and small-aggregate caveats above still apply.
