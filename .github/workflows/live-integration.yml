@@ -24,10 +24,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Run offline dashboard tests
         run: |
-          python3 -m unittest discover -s dashboard -p 'test_server.py'
+          python3 -m unittest discover -s dashboard -p 'test_*.py'
           node --check dashboard/app.js
           node dashboard/test_app.cjs
           node --check dashboard/assistant.js
+          node --check dashboard/portal.js
           node dashboard/test_assistant.cjs
           python3 -m unittest discover -s pilot -p 'test_*.py'
           node --check pilot/feedback.js
@@ -260,7 +261,62 @@ jobs:
           assert fields == 'qr|pilot-'+event.replace('-','')+'@example.invalid|f|f',fields
           print('PASS synthetic QR gateway: property validation, origin rejection, no-consent alias, real webhook and duplicate suppression')
           PYPILOT
+      - name: Verify private portal against two real database property scopes
+        run: |
+          set -a
+          source .env
+          set +a
+          python3 - <<'PYPORTAL'
+          import http.client, json, os, secrets, subprocess, sys, tempfile, threading, urllib.request, uuid
+          from pathlib import Path
+          sys.path.insert(0,'dashboard')
+          import portal
+          event=dict(property_id='hotel_lavanda',event_id='portal-ci-'+str(uuid.uuid4()),rating=5,feedback_text='Fictional second property',language='en',guest_email='portal-ci@example.invalid',review_invite_consent=False,contact_consent=False,channel='qr')
+          req=urllib.request.Request('http://127.0.0.1:5678/webhook/guestpulse-feedback',json.dumps(event).encode(),{'Content-Type':'application/json','X-GuestPulse-Token':os.environ['GUESTPULSE_WEBHOOK_TOKEN']})
+          with urllib.request.urlopen(req,timeout=20) as r:
+              assert r.status==201
+          def count(prop):
+              query="SELECT count(*) FROM guestpulse.events WHERE property_id = '"+prop+"' AND submitted_at >= (CURRENT_DATE - INTERVAL '89 days') AND submitted_at < (CURRENT_DATE + INTERVAL '1 day');"
+              return int(subprocess.check_output(['docker','compose','exec','-T','postgres','psql','-U','postgres','-d','guestpulse','-tAc',query],text=True))
+          with tempfile.TemporaryDirectory() as temp:
+              accounts=portal.Accounts(Path(temp)/'accounts.sqlite3',create=True)
+              users={'villa_staff':'villa_adriatic_01','lavanda_staff':'hotel_lavanda'}
+              passwords={username:secrets.token_urlsafe(24) for username in users}
+              for username,prop in users.items():
+                  accounts.create(username,prop,passwords[username])
+              with portal.PortalServer(('127.0.0.1',0),accounts,True) as http:
+                  port=http.server_address[1]
+                  thread=threading.Thread(target=http.serve_forever,daemon=True);thread.start()
+                  def request(path,body=None,cookie=None):
+                      conn=http.client.HTTPConnection('127.0.0.1',port,timeout=20)
+                      headers={}
+                      if cookie:headers['Cookie']=cookie
+                      if body is not None:headers.update({'Content-Type':'application/json','Origin':f'http://127.0.0.1:{port}'})
+                      try:
+                          conn.request('GET' if body is None else 'POST',path,body=json.dumps(body) if body is not None else None,headers=headers)
+                          res=conn.getresponse();data=json.loads(res.read());return res.status,data,res.getheader('Set-Cookie')
+                      finally:conn.close()
+                  try:
+                      assert request('/api/summary')[0]==401
+                      for username,prop in users.items():
+                          code,_,cookie=request('/api/login',{'username':username,'password':passwords[username]})
+                          assert code==200 and cookie and 'HttpOnly' in cookie
+                          cookie=cookie.split(';',1)[0]
+                          code,data,_=request('/api/summary',cookie=cookie)
+                          assert code==200 and data['property_id']==prop and data['mode']=='synthetic-live'
+                          assert all(row['property_id']==prop and set(row)==portal.ROW_FIELDS for row in data['rows'])
+                          expected=count(prop)
+                          assert expected>0 and sum(row['count'] for row in data['rows'])==expected
+                          assert request('/api/summary?property_id=marina_boutique',cookie=cookie)[0]==404
+                          assert request('/api/logout',{},cookie)[0]==200
+                          assert request('/api/summary',cookie=cookie)[0]==401
+                          print(f'PASS scoped private portal: {prop} has {expected} matching synthetic rows')
+                  finally:
+                      http.shutdown();thread.join()
+          print('PASS two authenticated properties isolated, unauthenticated access denied, logout revoked')
+          PYPORTAL
       - name: Remove disposable CI containers and volumes
         if: always()
         run: docker compose down -v --remove-orphans
+
 
