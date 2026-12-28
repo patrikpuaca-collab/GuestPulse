@@ -284,9 +284,9 @@ jobs:
               passwords={username:secrets.token_urlsafe(24) for username in users}
               for username,prop in users.items():
                   accounts.create(username,prop,passwords[username])
-              with portal.PortalServer(('127.0.0.1',0),accounts,True) as http:
-                  port=http.server_address[1]
-                  thread=threading.Thread(target=http.serve_forever,daemon=True);thread.start()
+              with portal.PortalServer(('127.0.0.1',0),accounts,True) as portal_http:
+                  port=portal_http.server_address[1]
+                  thread=threading.Thread(target=portal_http.serve_forever,daemon=True);thread.start()
                   def request(path,body=None,cookie=None):
                       conn=http.client.HTTPConnection('127.0.0.1',port,timeout=20)
                       headers={}
@@ -312,7 +312,7 @@ jobs:
                           assert request('/api/summary',cookie=cookie)[0]==401
                           print(f'PASS scoped private portal: {prop} has {expected} matching synthetic rows')
                   finally:
-                      http.shutdown();thread.join()
+                      portal_http.shutdown();thread.join()
           print('PASS two authenticated properties isolated, unauthenticated access denied, logout revoked')
           PYPORTAL
       - name: Remove disposable CI containers and volumes
