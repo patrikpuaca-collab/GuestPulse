@@ -1,0 +1,157 @@
+import http.client
+import json
+import os
+import sqlite3
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+import portal
+
+PASSWORD="synthetic-test-password-2026"
+
+class AccountTests(unittest.TestCase):
+    def test_password_storage_and_disable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"accounts.sqlite3"
+            accounts=portal.Accounts(path,create=True)
+            accounts.create("fictional_staff","villa_adriatic_01",PASSWORD)
+            accounts.create("second_staff","hotel_lavanda",PASSWORD)
+            a=accounts.lookup("fictional_staff");b=accounts.lookup("second_staff")
+            self.assertNotEqual(a[1],b[1]);self.assertNotEqual(a[2],b[2])
+            self.assertNotIn(PASSWORD.encode(),path.read_bytes())
+            self.assertTrue(accounts.verify("fictional_staff",PASSWORD))
+            self.assertFalse(accounts.verify("fictional_staff","wrong"))
+            self.assertFalse(accounts.verify("unknown_user",PASSWORD))
+            with self.assertRaises(sqlite3.IntegrityError):
+                accounts.create("fictional_staff","hotel_lavanda",PASSWORD)
+            with self.assertRaises(ValueError):
+                accounts.create("test","unknown",PASSWORD)
+            accounts.disable("fictional_staff")
+            self.assertFalse(accounts.verify("fictional_staff",PASSWORD))
+            if os.name=="posix":self.assertEqual(path.stat().st_mode&0o777,0o600)
+
+    def test_store_rejects_repo_path(self):
+        with self.assertRaises(ValueError):
+            portal.Accounts(portal.PROJECT/"accounts.sqlite3",create=True)
+
+    def test_sessions_expire_and_revoke(self):
+        now=[0.0]
+        sessions=portal.Sessions(ttl=10,capacity=2,clock=lambda:now[0])
+        one=sessions.create("one");two=sessions.create("two")
+        self.assertEqual(sessions.get(one),"one")
+        self.assertNotIn(one,sessions.entries)
+        with self.assertRaises(OverflowError):sessions.create("three")
+        sessions.revoke(one);self.assertIsNone(sessions.get(one))
+        now[0]=10;self.assertIsNone(sessions.get(two))
+        self.assertEqual(len(sessions.entries),0)
+
+class PortalTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp=tempfile.TemporaryDirectory()
+        cls.accounts=portal.Accounts(Path(cls.tmp.name)/"accounts.sqlite3",create=True)
+        cls.accounts.create("villa_staff","villa_adriatic_01",PASSWORD)
+        cls.accounts.create("lavanda_staff","hotel_lavanda",PASSWORD)
+        cls.accounts.create("disabled_staff","marina_boutique",PASSWORD)
+        cls.http=portal.PortalServer(("127.0.0.1",0),cls.accounts)
+        cls.port=cls.http.server_address[1]
+        cls.thread=threading.Thread(target=cls.http.serve_forever,daemon=True);cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.http.shutdown();cls.http.server_close();cls.thread.join();cls.tmp.cleanup()
+
+    def setUp(self):
+        self.http.login_budget=portal.RateBudget(30)
+        self.http.sessions=portal.Sessions()
+
+    def req(self,path,body=None,cookie=None,headers=None):
+        h={}
+        if body is not None:h.update({"Origin":f"http://127.0.0.1:{self.port}","Content-Type":"application/json"})
+        if cookie:h["Cookie"]=cookie
+        h.update(headers or {})
+        conn=http.client.HTTPConnection("127.0.0.1",self.port,timeout=10)
+        try:
+            conn.request("GET" if body is None else "POST",path,body=json.dumps(body) if body is not None else None,headers=h)
+            r=conn.getresponse();raw=r.read()
+            return r.status,raw,dict(r.getheaders())
+        finally:conn.close()
+
+    def sign_in(self,username="villa_staff",password=PASSWORD):
+        status,body,headers=self.req("/api/login",{"username":username,"password":password})
+        self.assertEqual(status,200)
+        self.assertNotIn(b"gp_portal_session",body)
+        self.assertIn("HttpOnly",headers["Set-Cookie"]);self.assertIn("SameSite=Strict",headers["Set-Cookie"])
+        self.assertEqual(headers["Cache-Control"],"no-store")
+        return headers["Set-Cookie"].split(";",1)[0]
+
+    def test_no_session_no_data_and_no_unprotected_routes(self):
+        with patch.object(portal,"summary") as mock:
+            self.assertEqual(self.req("/api/summary")[0],401)
+            self.assertEqual(self.req("/api/me")[0],401)
+            mock.assert_not_called()
+        for path in ("/server.py","/portal.py","/.env","/api/monthly","/api/properties","/assistant.html"):
+            self.assertEqual(self.req(path)[0],404)
+        for path in ("/","/portal.js","/portal.css"):
+            self.assertEqual(self.req(path)[0],200)
+
+    def test_cross_property_isolation(self):
+        a,b=self.sign_in(),self.sign_in("lavanda_staff")
+        for cookie,prop in ((a,"villa_adriatic_01"),(b,"hotel_lavanda")):
+            status,raw,_=self.req("/api/summary",cookie=cookie)
+            self.assertEqual(status,200);data=json.loads(raw)
+            self.assertEqual(data["property_id"],prop)
+            self.assertTrue(data["rows"]);self.assertTrue(all(r["property_id"]==prop for r in data["rows"]))
+            self.assertTrue(all(set(r)==portal.ROW_FIELDS for r in data["rows"]))
+            self.assertEqual(self.req("/api/summary?property_id=marina_boutique",cookie=cookie)[0],404)
+            self.assertEqual(self.req("/api/summary",{"property_id":"marina_boutique"},cookie=cookie)[0],404)
+        with patch.object(portal,"demo_rows",return_value=portal.demo_rows("marina_boutique")):
+            self.assertEqual(self.req("/api/summary",cookie=a)[0],503)
+
+    def test_bad_password_and_origin(self):
+        for username in ("villa_staff","unknown_user"):
+            code,body,h=self.req("/api/login",{"username":username,"password":"bad"})
+            self.assertEqual(code,401);self.assertEqual(json.loads(body)["error"],"Invalid username or password");self.assertNotIn("Set-Cookie",h)
+        self.assertEqual(self.req("/api/login",{"username":"villa_staff","password":PASSWORD},headers={"Origin":"https://evil.example"})[0],403)
+        self.assertEqual(self.req("/api/summary",headers={"Host":"evil.example"})[0],403)
+        self.assertEqual(self.req("/api/summary",headers={"X-Forwarded-For":"127.0.0.1"})[0],403)
+
+    def test_logout_rotation_and_forged_cookies(self):
+        a=self.sign_in()
+        status,_,headers=self.req("/api/login",{"username":"villa_staff","password":PASSWORD},cookie=a)
+        self.assertEqual(status,200);b=headers["Set-Cookie"].split(";",1)[0];self.assertNotEqual(a,b)
+        self.assertEqual(self.req("/api/summary",cookie=a)[0],401)
+        self.assertEqual(self.req("/api/summary",cookie=b+"; "+b)[0],401)
+        self.assertEqual(self.req("/api/summary",cookie="gp_portal_session="+("a"*43))[0],401)
+        self.assertEqual(self.req("/api/logout",{},cookie=b,headers={"Origin":"https://evil.example"})[0],403)
+        self.assertEqual(self.req("/api/summary",cookie=b)[0],200)
+        status,_,headers=self.req("/api/logout",{},cookie=b)
+        self.assertEqual(status,200);self.assertIn("Max-Age=0",headers["Set-Cookie"])
+        self.assertEqual(self.req("/api/summary",cookie=b)[0],401)
+
+    def test_expired_and_disabled(self):
+        now=[0.0];self.http.sessions=portal.Sessions(ttl=10,clock=lambda:now[0])
+        a=self.sign_in();now[0]=11;self.assertEqual(self.req("/api/summary",cookie=a)[0],401)
+        b=self.sign_in("disabled_staff");self.accounts.disable("disabled_staff")
+        self.assertEqual(self.req("/api/me",cookie=b)[0],401)
+
+    def test_login_rate_limit(self):
+        self.http.login_budget=portal.RateBudget(1)
+        self.sign_in();status,_,h=self.req("/api/login",{"username":"villa_staff","password":PASSWORD})
+        self.assertEqual(status,429);self.assertIn("Retry-After",h)
+
+    def test_fixed_scoped_sql(self):
+        self.assertIn("WHERE property_id = :'property'",portal.SQL)
+        for field in ("guest_name","guest_email","feedback_text","booking_id"):
+            self.assertNotIn(field,portal.SQL)
+        with patch.object(portal.subprocess,"run") as run:
+            run.return_value.stdout="[]"
+            self.assertEqual(portal.live_rows("hotel_lavanda"),[])
+            args=run.call_args.args[0]
+            self.assertIn("property=hotel_lavanda",args)
+            self.assertEqual(run.call_args.kwargs["input"],portal.SQL)
+        with self.assertRaises(ValueError):portal.live_rows("x' OR 1=1")
+
+if __name__=="__main__":unittest.main()

@@ -1,0 +1,321 @@
+#!/usr/bin/env python3
+"""Private, local-only hotel staff portal; synthetic preview, not production auth."""
+import argparse
+import datetime as dt
+import getpass
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from http.cookies import SimpleCookie, CookieError
+
+ROOT = Path(__file__).resolve().parent
+PROJECT = ROOT.parent
+sys.path.insert(0, str(PROJECT))
+from pilot.server import BoundedServer, RateBudget, Handler as LocalHandler, strict_json
+
+PROPERTIES = json.loads((PROJECT/"pilot"/"properties.json").read_text(encoding="utf-8"))
+DEFAULT_ACCOUNTS = Path.home()/".guestpulse"/"portal"/"accounts.sqlite3"
+USERNAME = re.compile(r"[a-z0-9][a-z0-9_.-]{2,39}")
+COOKIE = "gp_portal_session"
+ASSETS = {"/":("portal.html","text/html; charset=utf-8"),
+          "/portal.html":("portal.html","text/html; charset=utf-8"),
+          "/portal.css":("portal.css","text/css; charset=utf-8"),
+          "/portal.js":("portal.js","application/javascript; charset=utf-8")}
+SQL = """
+BEGIN TRANSACTION READ ONLY;
+SET LOCAL statement_timeout = '10s';
+SET LOCAL TIME ZONE 'UTC';
+SELECT COALESCE(json_agg(row_to_json(a)), '[]'::json)
+FROM (
+ SELECT (submitted_at AT TIME ZONE 'UTC')::date AS day, property_id, rating, sentiment,
+        urgent_flag AS urgent, escalate_to_manager AS escalated,
+        eligible_for_public_review AS eligible, COUNT(*)::int AS count
+ FROM guestpulse.events
+ WHERE property_id = :'property'
+   AND submitted_at >= (CURRENT_DATE - INTERVAL '89 days')
+   AND submitted_at < (CURRENT_DATE + INTERVAL '1 day')
+ GROUP BY 1,2,3,4,5,6,7 ORDER BY 1,2,3,4,5,6,7
+) a;
+ROLLBACK;
+"""
+ROW_FIELDS = {"day","property_id","rating","sentiment","urgent","escalated","eligible","count"}
+
+def password_hash(password, salt):
+    return hashlib.scrypt(password.encode("utf-8"), salt=salt, n=32768, r=8, p=1, maxmem=64*1024*1024, dklen=32)
+
+class Accounts:
+    def __init__(self, path, create=False):
+        self.path = Path(path).expanduser().resolve()
+        # Prevent committing even password hashes by mistake.
+        if self.path.is_relative_to(PROJECT):
+            raise ValueError("Account database must be outside the repository")
+        if create:
+            self.path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+            if os.name == "posix" and self.path.parent.stat().st_mode & 0o077:
+                raise ValueError("Account directory must be private (mode 0700)")
+            if not self.path.exists():
+                fd = os.open(self.path, os.O_CREAT|os.O_EXCL|os.O_WRONLY, 0o600)
+                os.close(fd)
+        if not self.path.is_file():
+            raise ValueError("Create an account first")
+        if os.name == "posix" and self.path.stat().st_mode & 0o077:
+            raise ValueError("Account file must be private (mode 0600)")
+        if create:
+            from contextlib import closing
+            with closing(self.connect()) as db, db:
+                db.execute("""CREATE TABLE IF NOT EXISTS accounts(
+                    username TEXT PRIMARY KEY, property_id TEXT NOT NULL,
+                    salt BLOB NOT NULL, verifier BLOB NOT NULL,
+                    active INTEGER NOT NULL CHECK(active IN (0,1)))""")
+
+    def connect(self):
+        return sqlite3.connect(self.path, timeout=3)
+
+    def create(self, username, prop, password):
+        if not isinstance(username,str) or not USERNAME.fullmatch(username) or prop not in PROPERTIES or not isinstance(password,str) or not 14 <= len(password) <= 128:
+            raise ValueError("Use lowercase username (3–40 chars), known property, password 14–128 chars")
+        salt = secrets.token_bytes(16)
+        verifier = password_hash(password,salt)
+        from contextlib import closing
+        with closing(self.connect()) as db, db:
+            db.execute("INSERT INTO accounts VALUES (?,?,?,?,1)",(username,prop,salt,verifier))
+
+    def lookup(self, username):
+        from contextlib import closing
+        with closing(self.connect()) as db:
+            return db.execute("SELECT property_id,salt,verifier,active FROM accounts WHERE username=?",(username,)).fetchone()
+
+    def verify(self, username, password):
+        if not isinstance(username,str) or not USERNAME.fullmatch(username) or not isinstance(password,str) or not 1 <= len(password) <= 128:
+            return False
+        record=self.lookup(username)
+        # Unknown accounts still exercise the same expensive hash.
+        salt, expected = (record[1],record[2]) if record else (b"\x00"*16,b"\x00"*32)
+        valid = hmac.compare_digest(password_hash(password,salt),expected)
+        return bool(record and record[3] and valid and record[0] in PROPERTIES)
+
+    def disable(self, username):
+        from contextlib import closing
+        with closing(self.connect()) as db, db:
+            if not db.execute("UPDATE accounts SET active=0 WHERE username=?",(username,)).rowcount:
+                raise ValueError("Account not found")
+
+class Sessions:
+    def __init__(self, ttl=1800, capacity=128, clock=time.monotonic):
+        self.ttl,self.capacity,self.clock=ttl,capacity,clock
+        self.entries={}
+        self.lock=threading.Lock()
+
+    @staticmethod
+    def key(token):
+        return hashlib.sha256(token.encode("ascii")).digest()
+
+    def purge(self):
+        now=self.clock()
+        for key in list(self.entries):
+            if self.entries[key][1]<=now:
+                del self.entries[key]
+
+    def create(self,username):
+        with self.lock:
+            self.purge()
+            if len(self.entries)>=self.capacity:
+                raise OverflowError("Session capacity")
+            token=secrets.token_urlsafe(32)
+            self.entries[self.key(token)]=(username,self.clock()+self.ttl)
+            return token
+
+    def get(self,token):
+        if not isinstance(token,str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}",token):
+            return None
+        with self.lock:
+            self.purge()
+            entry=self.entries.get(self.key(token))
+            return entry[0] if entry else None
+
+    def revoke(self,token):
+        if isinstance(token,str) and re.fullmatch(r"[A-Za-z0-9_-]{43}",token):
+            with self.lock:
+                self.entries.pop(self.key(token),None)
+
+def demo_rows(prop):
+    end=dt.datetime.now(dt.timezone.utc).date()
+    index=list(PROPERTIES).index(prop)
+    rows=[]
+    for i in range(90):
+        rating=(i+index)%5+1
+        rows.append(dict(day=(end-dt.timedelta(days=i)).isoformat(),property_id=prop,rating=rating,
+                         sentiment="happy" if rating>=4 else "unhappy" if rating<=2 else "neutral",
+                         urgent=rating==1 and i%3==0,escalated=rating<=2,eligible=i%3!=0,count=index+1))
+    return rows
+
+def live_rows(prop):
+    if prop not in PROPERTIES or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}",prop):
+        raise ValueError("Invalid property")
+    result=subprocess.run(["docker","compose","exec","-T","postgres","psql","-X","-qAt",
+        "-v","ON_ERROR_STOP=1","-v","property="+prop,"-U","guestpulse_app","-d","guestpulse"],
+        cwd=PROJECT,input=SQL,text=True,capture_output=True,timeout=15,check=True)
+    records=json.loads(result.stdout)
+    if not isinstance(records,list):
+        raise ValueError("Invalid upstream response")
+    return records
+
+def summary(prop, live=False):
+    rows=live_rows(prop) if live else demo_rows(prop)
+    # Fail closed if unexpected identities or unrelated tenant rows reach the boundary.
+    if any(not isinstance(row,dict) or set(row)!=ROW_FIELDS or row["property_id"]!=prop for row in rows):
+        raise ValueError("Invalid scoped response")
+    return {"property_id":prop,"property_name":PROPERTIES[prop]["name"],"mode":"synthetic-live" if live else "fictional",
+            "as_of":dt.datetime.now(dt.timezone.utc).date().isoformat(),"rows":rows}
+
+class PortalServer(BoundedServer):
+    def __init__(self,address,accounts,live=False,**kwargs):
+        self.accounts=accounts
+        self.sessions=Sessions()
+        self.live=live
+        self.login_budget=RateBudget(12)
+        super().__init__(address,PortalHandler,max_workers=4,**kwargs)
+
+class PortalHandler(LocalHandler):
+    def end_headers(self):
+        cookie=getattr(self,"pending_cookie",None)
+        if cookie:
+            self.send_header("Set-Cookie",cookie)
+            self.pending_cookie=None
+        super().end_headers()
+
+    def token_from_cookie(self):
+        values=self.headers.get_all("Cookie",[])
+        if len(values)!=1 or len(values[0])>2048:
+            return None
+        # Reject ambiguous duplicates instead of allowing a parser to pick one.
+        if sum(part.strip().split("=",1)[0]==COOKIE for part in values[0].split(";"))!=1:
+            return None
+        try:
+            cookies=SimpleCookie();cookies.load(values[0])
+            return cookies[COOKIE].value if COOKIE in cookies else None
+        except CookieError:
+            return None
+
+    def account(self):
+        token=self.token_from_cookie()
+        username=self.server.sessions.get(token)
+        if not username:
+            return None
+        record=self.server.accounts.lookup(username)
+        if not record or not record[3] or record[0] not in PROPERTIES:
+            self.server.sessions.revoke(token)
+            return None
+        return username,record[0]
+
+    def require_account(self):
+        try:
+            account=self.account()
+        except (sqlite3.Error,OSError):
+            self.send(503,{"error":"Account service unavailable"})
+            return None
+        if not account:
+            self.send(401,{"error":"Sign in required"})
+        return account
+
+    def do_GET(self):
+        if not self.local():return
+        if self.path in ASSETS:
+            file,kind=ASSETS[self.path]
+            self.send(200,(ROOT/file).read_bytes(),kind)
+            return
+        if self.path not in ("/api/me","/api/summary"):
+            self.send(404,{"error":"Not found"});return
+        account=self.require_account()
+        if not account:return
+        username,prop=account
+        if self.path=="/api/me":
+            self.send(200,{"username":username,"property_id":prop,"property_name":PROPERTIES[prop]["name"],"mode":"synthetic-live" if self.server.live else "fictional"})
+            return
+        try:
+            self.send(200,summary(prop,self.server.live))
+        except (ValueError,OSError,subprocess.SubprocessError):
+            self.send(503,{"error":"Property analytics unavailable"})
+
+    def read_body(self):
+        lengths=self.headers.get_all("Content-Length",[])
+        types=self.headers.get_all("Content-Type",[])
+        if len(lengths)!=1 or not re.fullmatch(r"[0-9]{1,4}",lengths[0]) or len(types)!=1 or self.headers.get_content_type()!="application/json" or self.headers.get_all("Transfer-Encoding") or self.headers.get_all("Content-Encoding"):
+            raise ValueError("Invalid framing")
+        size=int(lengths[0])
+        if not 0<size<=2048:raise ValueError("Invalid size")
+        raw=self.rfile.read(size)
+        if len(raw)!=size:raise ValueError("Truncated body")
+        return strict_json(raw)
+
+    def do_POST(self):
+        if not self.local():return
+        if self.path not in ("/api/login","/api/logout"):
+            self.send(404,{"error":"Not found"});return
+        if self.headers.get_all("Origin",[])!=["http://"+self.headers["Host"]]:
+            self.send(403,{"error":"Same-origin POST only"});return
+        if self.path=="/api/login":
+            retry=self.server.login_budget.acquire()
+            if retry:
+                self.send(429,{"error":"Too many attempts. Try again later."},retry_after=retry);return
+        try:
+            data=self.read_body()
+        except (ValueError,OSError):
+            self.send(400,{"error":"Invalid request"});return
+        if self.path=="/api/logout":
+            if data:
+                self.send(400,{"error":"Invalid request"});return
+            self.server.sessions.revoke(self.token_from_cookie())
+            self.pending_cookie=f"{COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"
+            self.send(200,{"status":"signed_out"});return
+        if set(data)!={"username","password"}:
+            self.send(400,{"error":"Invalid request"});return
+        try:
+            username=data["username"]
+            if not self.server.accounts.verify(username,data["password"]):
+                self.send(401,{"error":"Invalid username or password"});return
+            self.server.sessions.revoke(self.token_from_cookie())
+            token=self.server.sessions.create(username)
+        except (sqlite3.Error,OSError,ValueError,OverflowError):
+            self.send(503,{"error":"Sign-in unavailable"});return
+        # Local HTTP only: Secure cookie and TLS are production launch blockers.
+        self.pending_cookie=f"{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=1800"
+        self.send(200,{"status":"signed_in"})
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--accounts",type=Path,default=DEFAULT_ACCOUNTS)
+    commands=parser.add_subparsers(dest="command",required=True)
+    create=commands.add_parser("create-account");create.add_argument("--username",required=True);create.add_argument("--property",required=True,choices=sorted(PROPERTIES))
+    disable=commands.add_parser("disable-account");disable.add_argument("--username",required=True)
+    serve=commands.add_parser("serve");serve.add_argument("--port",type=int,default=8767);serve.add_argument("--live-test",action="store_true")
+    args=parser.parse_args()
+    try:
+        accounts=Accounts(args.accounts,create=args.command=="create-account")
+        if args.command=="create-account":
+            password=getpass.getpass("Local account password: ")
+            if password!=getpass.getpass("Repeat password: "):
+                raise ValueError("Passwords differ")
+            accounts.create(args.username,args.property,password)
+            print("Local hotel account created")
+        elif args.command=="disable-account":
+            accounts.disable(args.username);print("Account disabled")
+        else:
+            if not 1<=args.port<=65535:raise ValueError("Invalid port")
+            with PortalServer(("127.0.0.1",args.port),accounts,args.live_test) as http:
+                print(f"Private local portal: http://127.0.0.1:{args.port} (synthetic only)",flush=True)
+                try:http.serve_forever()
+                except KeyboardInterrupt:pass
+    except (ValueError,OSError,sqlite3.Error):
+        parser.exit(1,"Portal operation failed. Check private account path, account name, password rules or port.\n")
+
+if __name__=="__main__":main()

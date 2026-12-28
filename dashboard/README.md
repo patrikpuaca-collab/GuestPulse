@@ -97,3 +97,11 @@ Docker or choose a specific month: `python dashboard/report.py --demo --month 20
 Add `--json` for machine-readable output. No automatic email or OS scheduler is
 installed by this preview; configure your own scheduler and private output path.
 The local-only access and small-aggregate caveats above still apply.
+
+
+## Sprint 11 — private hotel portal
+
+See [PORTAL.md](PORTAL.md) for the local staff-account preview, sign-in,
+server-enforced property scope, and verification. It is separate from the
+existing unauthenticated development dashboard. Do not run that dashboard's
+live mode alongside the private portal on shared systems.
