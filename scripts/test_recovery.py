@@ -37,6 +37,55 @@ class RecoveryTests(unittest.TestCase):
                 recovery.verify(archive)
             mock.assert_not_called()
 
+    def test_manifest_metadata_tampering_rejected_without_database_calls(self):
+        with patch.object(recovery, "run", side_effect=self.fake_run) as mock:
+            archive = recovery.backup(self.directory)
+            manifest_path = recovery.manifest_path(archive)
+            original = json.loads(manifest_path.read_text())
+            for key, invalid in (
+                ("format", 2), ("database", "other_db"),
+                ("file", "other.dump"), ("bytes", 0), ("sha256", "0" * 64),
+            ):
+                with self.subTest(field=key):
+                    manifest_path.write_text(json.dumps({**original, key: invalid}))
+                    mock.reset_mock()
+                    with self.assertRaises(ValueError):
+                        recovery.verify(archive)
+                    mock.assert_not_called()
+            manifest_path.write_text(json.dumps(original))
+            self.assertEqual(recovery.verify(archive), archive)
+
+    def test_malformed_or_oversized_manifest_rejected_before_restore(self):
+        with patch.object(recovery, "run", side_effect=self.fake_run) as mock:
+            archive = recovery.backup(self.directory)
+            manifest_path = recovery.manifest_path(archive)
+            for invalid in ("not json", "[]", " " * 8193):
+                with self.subTest(length=len(invalid)):
+                    manifest_path.write_text(invalid)
+                    mock.reset_mock()
+                    with self.assertRaises(ValueError):
+                        recovery.verify(archive)
+                    mock.assert_not_called()
+
+    def test_missing_manifest_rejected_before_restore(self):
+        with patch.object(recovery, "run", side_effect=self.fake_run) as mock:
+            archive = recovery.backup(self.directory)
+            recovery.manifest_path(archive).unlink()
+            mock.reset_mock()
+            with self.assertRaises(ValueError):
+                recovery.verify(archive)
+            mock.assert_not_called()
+
+    @unittest.skipUnless(os.name == "posix", "POSIX permissions")
+    def test_readable_manifest_rejected_before_restore(self):
+        with patch.object(recovery, "run", side_effect=self.fake_run) as mock:
+            archive = recovery.backup(self.directory)
+            recovery.manifest_path(archive).chmod(0o644)
+            mock.reset_mock()
+            with self.assertRaises(ValueError):
+                recovery.verify(archive)
+            mock.assert_not_called()
+
     def test_failed_dump_removes_partial_files(self):
         with patch.object(recovery, "run", side_effect=RuntimeError("test")):
             with self.assertRaises(RuntimeError):
