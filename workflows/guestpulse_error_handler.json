@@ -1,5 +1,5 @@
 {
-  "name": "GuestPulse v1.0 - Global Error Handler",
+  "name": "GuestPulse v1.1 - Global Error Handler",
   "nodes": [
     {
       "parameters": {},
@@ -16,7 +16,7 @@
       "parameters": {
         "mode": "runOnceForAllItems",
         "language": "javaScript",
-        "jsCode": "const d = $input.first().json || {};\nconst wfName = (d.workflow && d.workflow.name) ? d.workflow.name : 'GuestPulse Main';\nconst failedNode = (d.execution && d.execution.lastNodeExecuted) ? d.execution.lastNodeExecuted : 'unknown';\nconst errMsgRaw = (d.execution && d.execution.error && d.execution.error.message) ? d.execution.error.message : 'Unhandled workflow crash';\nconst errMsg = String(errMsgRaw).slice(0, 500);\nconst safeSheet = /^[=+\\-@\\t\\r]/.test(errMsg) ? \"'\" + errMsg : errMsg;\nreturn [{ json: { occurred_at: new Date().toISOString(), idempotency_key: '', property_id: 'SYSTEM', workflow_name: wfName, failed_node: failedNode, error_stage: 'unhandled_crash', error_message: errMsg, sheet_error_message: safeSheet } }];"
+        "jsCode": "const d = $input.first().json || {};\nconst wfName = (d.workflow && d.workflow.name) ? d.workflow.name : 'GuestPulse Main';\nconst failedNode = (d.execution && d.execution.lastNodeExecuted) ? d.execution.lastNodeExecuted : 'unknown';\nconst errMsgRaw = (d.execution && d.execution.error && d.execution.error.message) ? d.execution.error.message : 'Unhandled workflow crash';\nconst errMsg = String(errMsgRaw)\n  .replace(/[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F\\u0085\\u2028\\u2029]/g, '')\n  .replace(/[^\\s@<>]+@[^\\s@<>]+\\.[^\\s@<>]{2,}/g, '[EMAIL_REDACTED]')\n  .trim()\n  .slice(0, 500);\nconst safeSheet = /^\\s*[=+\\-@\\t\\r]/.test(errMsg) ? \"'\" + errMsg : errMsg;\nreturn [{ json: { occurred_at: new Date().toISOString(), idempotency_key: '', property_id: 'SYSTEM', workflow_name: wfName, failed_node: failedNode, error_stage: 'unhandled_crash', error_message: errMsg, sheet_error_message: safeSheet } }];"
       },
       "id": "57321bee-061e-4483-a23f-0d3f56678e20",
       "name": "Normalize Fatal Error",
@@ -194,7 +194,7 @@
     "executionOrder": "v1"
   },
   "active": false,
-  "versionId": "00000000-0000-4000-8000-000000000101",
+  "versionId": "00000000-0000-4000-8000-000000000111",
   "meta": {
     "templateCredsSetupCompleted": false
   },

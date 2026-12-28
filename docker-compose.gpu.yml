@@ -1,0 +1,12 @@
+# Optional override for NVIDIA GPU passthrough (Docker Desktop WSL 2 backend + NVIDIA driver)
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml --profile ai up -d
+services:
+  ollama:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

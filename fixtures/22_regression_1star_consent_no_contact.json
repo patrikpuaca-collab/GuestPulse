@@ -1,0 +1,14 @@
+{
+  "event_id": "evt_demo_reg_022",
+  "property_id": "villa_adriatic_01",
+  "booking_id": "BK-2026-1022",
+  "guest_name": "Private Guest",
+  "guest_email": "private.guest@example.com",
+  "rating": 1,
+  "feedback_text": "Very noisy hallway and dirty carpet.",
+  "language": "en",
+  "channel": "webform",
+  "review_invite_consent": true,
+  "contact_consent": false,
+  "submitted_at": "2026-12-20T21:15:00Z"
+}

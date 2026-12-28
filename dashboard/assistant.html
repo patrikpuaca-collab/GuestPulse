@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GuestPulse — Review assistant</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="assistant.css"><script defer src="assistant.js"></script></head>
+<body><div class="shell">
+<aside class="sidebar"><a class="brand" href="/"><span class="brand-mark">gp<span>.</span></span><span>GuestPulse<small>HOSPITALITY INTELLIGENCE</small></span></a>
+<div class="workspace"><span class="avatar">GP</span><div><strong>Hotel workspace</strong><small>Feedback management</small></div></div>
+<nav aria-label="Dashboard sections"><a class="nav-link" href="/">◫ Overview</a><a class="nav-link active" href="#draft">✦ Review assistant</a><a class="nav-link" href="#report">≡ Monthly reports</a></nav>
+<div class="sidebar-footer"><span class="dot"></span><span>Draft-only workflow<small>Nothing is sent to guests</small></span></div></aside>
+<main><header class="topbar"><div><p class="eyebrow">HOTEL OPERATIONS</p><h1>Review assistant</h1><p class="muted">Prepare thoughtful replies and find recurring topics.</p></div></header>
+<div class="notice"><span class="dot"></span><strong>Local preview</strong><span>Only selected categories are passed to optional local AI. Always review before copying.</span></div>
+<section class="assistant-grid" id="draft">
+<article class="panel"><header><div><h2>Review details</h2><p>Select what the guest mentioned; don't enter names or booking details.</p></div></header>
+<div class="form-grid"><label>Reply language<select id="language"><option value="en">English</option><option value="hr">Croatian</option><option value="de">German</option><option value="it">Italian</option><option value="es">Spanish</option><option value="ja">Japanese</option></select></label>
+<label>Guest rating<select id="rating"><option value="1">1 / 5</option><option value="2">2 / 5</option><option value="3" selected>3 / 5</option><option value="4">4 / 5</option><option value="5">5 / 5</option></select></label></div>
+<fieldset id="topics"><legend>Topics mentioned</legend><div class="topics"><label><input type="checkbox" value="cleanliness"> Cleanliness</label><label><input type="checkbox" value="noise"> Noise</label><label><input type="checkbox" value="maintenance"> Maintenance</label><label><input type="checkbox" value="service"> Service</label><label><input type="checkbox" value="wifi"> Wi-Fi</label><label><input type="checkbox" value="food"> Food &amp; breakfast</label></div></fieldset>
+<label class="engine">Generation engine<select id="engine"><option value="template">Free multilingual templates</option><option value="ollama">Optional local Ollama</option></select></label>
+<button class="primary" id="generate" type="button">Generate draft</button><p class="muted" id="draft-status" role="status">No external review platforms are connected.</p></article>
+<article class="panel"><header><div><h2>Response draft</h2><p>Edit the wording and verify all claims before approval.</p></div><span class="pill" id="draft-badge">Not reviewed</span></header>
+<label class="sr-only" for="response">Editable response draft</label><textarea id="response" rows="9" placeholder="Your editable draft will appear here."></textarea>
+<label class="approve"><input type="checkbox" id="approve" disabled> I reviewed this exact draft and approve copying it.</label>
+<button class="outline" type="button" id="copy" disabled>Copy approved draft</button><p class="muted">Copying is manual; GuestPulse never publishes a response.</p></article></section>
+<section class="panel" id="report"><header><div><h2>Monthly management report</h2><p>Keyword topic mentions among ratings 1–3. Multiple topics can occur in one event.</p></div><span class="report-source" id="report-source"></span></header>
+<div class="filters"><label>Calendar month (UTC)<input type="month" id="month"></label><label>Data source<select id="source"><option value="demo">Fictional demo</option><option value="local">Local database</option></select></label><button class="primary" id="load">Generate report</button><button class="outline" id="download" disabled>↓ Download text report</button></div>
+<p class="muted" id="report-status" role="status">Loading report…</p>
+<div id="report-metrics" class="metrics"></div><div class="report-grid"><div><h3>Recurring topic mentions</h3><div id="report-topics"></div></div><div><h3>By property</h3><div class="table-wrap"><table><thead><tr><th>Property</th><th>Feedback</th><th>Rating</th><th>Urgent</th></tr></thead><tbody id="report-rows"></tbody></table></div></div></div>
+</section><footer>GuestPulse development preview. Templates are not AI; model replies are unverified suggestions. Topic counts are heuristic and may misclassify context.</footer></main></div></body></html>

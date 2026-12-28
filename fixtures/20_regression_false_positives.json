@@ -1,0 +1,13 @@
+{
+  "event_id": "evt_demo_reg_020",
+  "property_id": "villa_adriatic_01",
+  "booking_id": "BK-2026-1020",
+  "guest_name": "Claire Bennett",
+  "guest_email": "claire.bennett+guest@example.com",
+  "rating": 5,
+  "feedback_text": "No issues at all! The hotel was spotless with sustainable toiletries, a cozy fireplace, tissue boxes in every room, and a cute robot vacuum in the lobby. Staff ensured a smooth check-in.",
+  "channel": "qr",
+  "review_invite_consent": true,
+  "contact_consent": false,
+  "submitted_at": "2026-12-20T21:00:00Z"
+}

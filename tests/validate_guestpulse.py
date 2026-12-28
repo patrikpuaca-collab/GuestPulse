@@ -2,9 +2,9 @@
 import json, pathlib, subprocess, re
 root = pathlib.Path(__file__).resolve().parents[1]
 fixtures = sorted((root/'fixtures').glob('*.json'))
-assert len(fixtures) == 19
+assert len(fixtures) == 22
 for f in fixtures: json.loads(f.read_text())
-print('PASS: 19 fixture JSON files parse')
+print('PASS: 22 fixture JSON files parse')
 for f in sorted((root/'workflows').glob('*.json')):
     d = json.loads(f.read_text()); assert d['active'] is False
     names = {n['name'] for n in d['nodes']}; assert len(names)==len(d['nodes'])

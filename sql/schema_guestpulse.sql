@@ -1,7 +1,6 @@
--- GuestPulse v1.0 PostgreSQL Schema (PostgreSQL 14+)
+-- GuestPulse v1.1 PostgreSQL Schema (PostgreSQL 14+, tested design target PG 17)
 -- Purpose: Atomic, race-safe idempotency, persistent audit log, and error tracking.
--- Run this ONCE in a dedicated application database or isolated schema
--- (do NOT mix with n8n's internal database tables).
+-- Run ONCE in a dedicated application database (do NOT mix with n8n's internal DB).
 
 CREATE SCHEMA IF NOT EXISTS guestpulse;
 
@@ -9,16 +8,16 @@ CREATE TABLE IF NOT EXISTS guestpulse.events (
     idempotency_key             TEXT PRIMARY KEY,
     event_id_source             TEXT NOT NULL CHECK (event_id_source IN ('client', 'derived_sha256')),
     client_event_id             TEXT,
-    property_id                 TEXT NOT NULL,
+    property_id                 TEXT NOT NULL CHECK (char_length(property_id) BETWEEN 1 AND 64),
     booking_id                  TEXT,
     guest_name                  TEXT,
-    guest_email                 TEXT NOT NULL,
+    guest_email                 TEXT NOT NULL CHECK (char_length(guest_email) BETWEEN 5 AND 254),
     rating                      SMALLINT NOT NULL CHECK (rating BETWEEN 1 AND 5),
-    feedback_text               TEXT NOT NULL DEFAULT '',
+    feedback_text               TEXT NOT NULL DEFAULT '' CHECK (char_length(feedback_text) <= 4000),
     sentiment                   TEXT NOT NULL CHECK (sentiment IN ('happy', 'neutral', 'unhappy')),
     urgent_flag                 BOOLEAN NOT NULL DEFAULT FALSE,
-    language                    TEXT NOT NULL DEFAULT 'en',
-    channel                     TEXT NOT NULL DEFAULT 'webhook',
+    language                    TEXT NOT NULL DEFAULT 'en' CHECK (language IN ('en', 'hr', 'de', 'it', 'es', 'ja')),
+    channel                     TEXT NOT NULL DEFAULT 'webhook' CHECK (channel IN ('webhook', 'qr', 'email', 'kiosk', 'pms', 'webform')),
     review_invite_consent       BOOLEAN NOT NULL DEFAULT FALSE,
     contact_consent             BOOLEAN NOT NULL DEFAULT FALSE,
     eligible_for_public_review  BOOLEAN NOT NULL DEFAULT FALSE,
@@ -52,10 +51,3 @@ CREATE TABLE IF NOT EXISTS guestpulse.errors (
 
 CREATE INDEX IF NOT EXISTS idx_guestpulse_errors_occurred
     ON guestpulse.errors (occurred_at DESC);
-
--- Optional least-privilege runtime role example (uncomment and customize password):
--- CREATE ROLE guestpulse_app LOGIN PASSWORD 'REPLACE_WITH_STRONG_PASSWORD';
--- GRANT USAGE ON SCHEMA guestpulse TO guestpulse_app;
--- GRANT SELECT, INSERT ON guestpulse.events TO guestpulse_app;
--- GRANT SELECT, INSERT ON guestpulse.errors TO guestpulse_app;
--- GRANT USAGE, SELECT ON SEQUENCE guestpulse.errors_error_id_seq TO guestpulse_app;

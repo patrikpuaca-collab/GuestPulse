@@ -1,0 +1,64 @@
+# Environment secrets & real credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+*secret*
+*credential*
+*credentials*.json
+*token*.json
+service-account*.json
+client_secret*.json
+
+# Local runtime data, Docker volumes & database dumps
+postgres_data/
+n8n_data/
+ollama_data/
+data/
+volumes/
+backups/
+*.sql.gz
+*.dump
+*.sqlite
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.db
+
+# Logs & temporary files
+*.log
+logs/
+tmp/
+temp/
+*.tmp
+*.bak
+*.swp
+*~
+
+# Python caches & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+
+# Node / local tooling artifacts
+node_modules/
+npm-debug.log*
+
+# Archives & local exports
+*.zip
+*.tar.gz
+*.7z
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

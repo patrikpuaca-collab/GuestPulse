@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GuestPulse — Hotel overview</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="app.js"></script>
+</head>
+<body>
+<div class="shell">
+<aside class="sidebar">
+ <a class="brand" href="#overview"><span class="brand-mark">gp<span>.</span></span><span>GuestPulse<small>HOSPITALITY INTELLIGENCE</small></span></a>
+ <div class="workspace"><span class="avatar">GP</span><div><strong>Hotel workspace</strong><small>Feedback management</small></div></div>
+ <nav aria-label="Dashboard sections"><a class="nav-link" href="#overview"><span>◫</span> Overview</a><a class="nav-link" href="#performance"><span>↗</span> Performance</a><a class="nav-link" href="#attention"><span>◉</span> Manager attention</a><a class="nav-link" href="#insights"><span>≡</span> Guest insights</a><a class="nav-link" href="assistant.html"><span>✦</span> Review assistant</a></nav>
+ <div class="sidebar-footer"><span class="dot"></span><span>Privacy-first analytics<small>Aggregated feedback only</small></span></div>
+</aside>
+<main id="overview">
+ <header class="topbar"><div><p class="eyebrow">HOTEL OPERATIONS</p><h1>Guest feedback overview</h1><p class="muted" id="period-label">Track satisfaction and prioritize guest concerns.</p></div><div class="top-actions"><button class="outline" id="mode" type="button">Connect local data</button><button class="primary" id="export" type="button">↓ Export CSV</button></div></header>
+ <div id="status" role="status" class="notice"><span class="dot"></span><strong>Demo mode</strong><span>All sample data is fictional.</span></div>
+ <section class="filters" aria-label="Dashboard filters"><div><label for="property">Property</label><select id="property"></select></div><div><label for="range">Date range</label><select id="range"><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option><option value="all">All available (up to 90 days)</option></select></div><div class="filter-meta" id="asof"></div></section>
+ <div class="metrics" id="metrics"></div>
+ <section class="charts" id="performance" aria-label="Feedback performance">
+  <article class="panel trend"><header><div><h2>Feedback activity</h2><p>Volume and sentiment by day</p></div><div class="legend"><span><i class="happy"></i> Positive</span><span><i class="neutral"></i> Neutral</span><span><i class="unhappy"></i> Negative</span></div></header><div id="trend" class="chart" role="img"></div><div class="axis" id="trend-axis"></div></article>
+  <article class="panel ratings"><header><div><h2>Rating distribution</h2><p>Guest scores across the selected period</p></div></header><div id="ratings"></div></article>
+ </section>
+ <section class="lower" id="attention">
+  <article class="panel"><header><div><h2>Manager attention</h2><p>Escalation flags by property, not open tickets</p></div><span class="pill" id="attention-count"></span></header><div class="table-wrap"><table><thead><tr><th>Property</th><th>Escalations</th><th>Urgent</th><th>Feedback</th></tr></thead><tbody id="attention-rows"></tbody></table></div></article>
+  <article class="panel" id="insights"><header><div><h2>Guest languages</h2><p>Reach guests in their own language</p></div></header><div id="languages"></div></article>
+ </section>
+ <footer>GuestPulse development preview · Metrics reflect stored flags and consent, not confirmed email delivery. No guest names, addresses or review text are displayed.</footer>
+</main></div>
+</body></html>

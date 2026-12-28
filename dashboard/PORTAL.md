@@ -1,0 +1,88 @@
+# Sprint 11 — private local hotel staff portal
+
+**Synthetic preview only.** An operator provisions accounts for fictional
+properties; a signed-in user can see aggregate feedback for exactly one
+assigned property. No public sign-up, real hotel data, public hosting,
+production tenant isolation claim or paid identity service.
+
+## Start the portal on your PC
+
+From the repository root, using Python 3.10+ (no extra packages):
+
+```powershell
+python dashboard/portal.py create-account --username villa_staff --property villa_adriatic_01
+python dashboard/portal.py create-account --username lavanda_staff --property hotel_lavanda
+python dashboard/portal.py serve
+```
+
+The account command prompts privately for a password and confirmation.
+Choose a unique password of at least 14 characters (128 max); don't put
+passwords in command arguments, screenshots or GitHub. Open
+http://127.0.0.1:8767 and sign in. The default mode uses fictional analytics.
+Sign out when finished. To disable a local account:
+
+```powershell
+python dashboard/portal.py disable-account --username villa_staff
+```
+
+Disabling prevents access from existing sessions on their next request.
+Accounts are stored outside the repository in a private local SQLite file
+(default `~/.guestpulse/portal/accounts.sqlite3`). POSIX file mode is checked;
+on Windows restrict the directory and file with your OS user permissions.
+Use `--accounts /absolute/private/path.sqlite3` **before** the subcommand
+to use a different local file (must not be inside this repo). There is no
+password reset UI: a local administrator can disable an account and provision
+a new one. Sign-in attempts are globally limited to twelve per minute; avoid
+using the local server as a public identity provider.
+
+## Test real aggregate reads on a disposable stack
+
+After the existing synthetic-only Mailpit/n8n/PostgreSQL stack is verified:
+
+```powershell
+python dashboard/portal.py serve --live-test
+```
+
+The portal applies the assigned property at the server, not from a browser
+parameter. SQL is fixed with an escaped psql variable, read-only transaction,
+10-second statement timeout and a property predicate. The 90-day result
+contains only aggregate fields; unexpected property IDs or fields fail closed.
+Properties without fixture data show an empty report. The browser never
+receives account hashes, tokens in JSON, guest names, email addresses or raw
+feedback. It supports the last 7/30/90 days and daily, rating and sentiment views.
+
+**Do not run the original `dashboard/server.py --live` alongside the staff
+portal on shared systems.** That development-only admin dashboard has
+unauthenticated aggregate endpoints. The portal is a separate server on
+8767 and does not expose those endpoints or the review assistant.
+
+## Security model and limits
+
+- Password verifiers use scrypt, independent random salts and constant-time
+  comparison. Unknown valid-format usernames still exercise the hash.
+- Random session tokens are stored as hashes in process memory, rotate on
+  sign-in, expire after 30 minutes and are revoked on logout. The HttpOnly,
+  SameSite=Strict cookie is local HTTP only; it is **not Secure** because this
+  preview has no HTTPS. Cookies do not isolate TCP ports. Other apps on the
+  same localhost hostname, OS access and local administrator access are
+  outside this prototype's trust boundary.
+- Local Host/Origin checks, forwarded-header rejection, no-store responses,
+  size/worker bounds, and login throttling are defenses, not public auth.
+- Tenant scope is **application-layer only**. Existing PostgreSQL role has
+  broad aggregate read access; database RLS, production identity lifecycle,
+  MFA, recovery, audit logging, session management across workers, encrypted
+  backups, TLS, distributed rate limits and authorization review remain
+  required before real deployment. Small aggregates can still identify people.
+- Actual live testing uses synthetic fixtures. No hotel/customer account
+  or data is provisioned automatically. Do not expose this service.
+
+## Tests
+
+```bash
+python -m unittest discover -s dashboard -p 'test_portal.py'
+node --check dashboard/portal.js
+```
+
+GitHub's disposable integration run adds two synthetic property accounts and
+checks their authenticated SQL-backed totals against PostgreSQL, as well as
+denial of unauthenticated and cross-property requests.

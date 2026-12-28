@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>GuestPulse — Staff portal</title><link rel="stylesheet" href="/portal.css"><script defer src="/portal.js"></script></head>
+<body><main>
+<header><a class="brand" href="/"><span>gp.</span> GuestPulse</a><span class="local">Local staff preview</span></header>
+<section class="signin panel" id="signin" hidden><div class="eyebrow">HOTEL WORKSPACE</div><h1>Welcome back</h1><p>Sign in to view your property's feedback.</p>
+<form id="login"><label for="username">Username</label><input id="username" name="username" autocomplete="username" required maxlength="40"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required maxlength="128"><button type="submit" id="login-button">Sign in</button></form>
+<p id="login-status" role="status"></p><small>Accounts are created locally by the operator. No public registration.</small></section>
+<section id="dashboard" hidden><div class="hero"><div><p class="eyebrow">YOUR PROPERTY</p><h1 id="property-name"></h1><p id="identity"></p></div><button id="logout" class="outline" type="button">Sign out</button></div><div class="notice" role="status" id="notice"></div>
+<div class="toolbar"><label for="range">Date range</label><select id="range"><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option></select><button id="refresh" class="outline" type="button">Refresh</button></div>
+<div id="metrics" class="metrics"></div>
+<div class="columns"><article class="panel"><h2>Rating distribution</h2><p>Feedback counts by overall rating</p><div id="ratings" class="bars"></div></article><article class="panel"><h2>Sentiment</h2><p>Stored feedback classification</p><div id="sentiment" class="bars"></div></article></div>
+<article class="panel"><h2>Recent daily activity</h2><div class="table-wrap"><table><thead><tr><th>Date (UTC)</th><th>Feedback</th><th>Average rating</th><th>Urgent</th></tr></thead><tbody id="daily"></tbody></table></div></article>
+</section>
+<p id="boot" role="status">Checking local session…</p>
+<footer>GuestPulse development preview · Synthetic data only · Private access is enforced by the local server, not a production tenant platform.</footer></main></body></html>
