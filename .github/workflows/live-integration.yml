@@ -315,8 +315,43 @@ jobs:
                       portal_http.shutdown();thread.join()
           print('PASS two authenticated properties isolated, unauthenticated access denied, logout revoked')
           PYPORTAL
+
+      - name: Rehearse database backup and restore on synthetic data
+        run: |
+          python3 -m unittest discover -s scripts -p 'test_recovery.py' -v
+          python3 - <<'PYRECOVERY'
+          import sys, tempfile
+          sys.path.insert(0,'scripts')
+          import recovery as r
+          # Everything in this job is disposable fictional data.
+          r.sql(r.DB, """INSERT INTO guestpulse.events
+            (idempotency_key,event_id_source,property_id,guest_email,rating,sentiment,submitted_at,received_at)
+            VALUES ('sprint12-recovery-fixture','client','hotel_lavanda','backup-ci@example.invalid',
+              3,'neutral',now()-interval '120 days',now()-interval '120 days');
+            INSERT INTO guestpulse.ai_enrichment (idempotency_key,model_name,category,ai_status)
+              VALUES ('sprint12-recovery-fixture','synthetic','other','fallback');
+            INSERT INTO guestpulse.errors (failed_node,error_stage,error_message,occurred_at)
+              VALUES ('test','test','fictional recovery fixture',now()-interval '60 days');""")
+          before=r.counts(r.DB)
+          preview=r.retention_preview(r.DB)
+          assert preview['events_eligible']>=1 and preview['linked_ai_eligible']>=1 and preview['errors_eligible']>=1
+          with tempfile.TemporaryDirectory() as temp:
+              archive=r.backup(temp)
+              assert r.verify(archive)==archive
+              result=r.drill(archive)
+              assert result['restored_counts']==before,(result,before)
+              assert result['retention_preview']==preview
+              assert r.counts(r.DB)==before
+              assert r.sql('postgres',"SELECT count(*) FROM pg_database WHERE datname LIKE 'gp_restore_%';")=='0'
+              with archive.open('ab') as stream: stream.write(b'corrupted')
+              try: r.verify(archive)
+              except ValueError: pass
+              else: raise AssertionError('Corruption was accepted')
+          print('PASS backup, SHA-256 integrity, disposable restore, matching row counts, read-only retention and corruption rejection')
+          PYRECOVERY
       - name: Remove disposable CI containers and volumes
         if: always()
         run: docker compose down -v --remove-orphans
+
 
 
