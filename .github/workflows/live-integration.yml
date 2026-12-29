@@ -29,6 +29,7 @@ jobs:
           node dashboard/test_app.cjs
           node --check dashboard/assistant.js
           node --check dashboard/portal.js
+          node dashboard/test_portal_comparison.cjs
           node dashboard/test_assistant.cjs
           python3 -m unittest discover -s pilot -p 'test_*.py'
           node --check pilot/feedback.js
@@ -67,8 +68,7 @@ jobs:
           workflow['name'] = 'GuestPulse CI - synthetic feedback only'
           workflow['active'] = False
           workflow['settings'].pop('errorWorkflow', None)
-          workflow['settings']['saveDataSuccessExecution'] = 'none'
-          workflow['settings']['saveDataErrorExecution'] = 'none'
+          # Keep the exported execution privacy settings unchanged. Preflight checks them.
           # Only external Google Sheets is replaced, with pass-through nodes.
           # Webhook authentication, validator, SQL, routing, SMTP and responses remain real.
           for node in workflow['nodes']:
