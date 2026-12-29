@@ -3,6 +3,33 @@
 **Development only.** Fictional properties, fictional feedback, no public hosting,
 no real guest emails. The demo mode validates requests without storage or sending.
 
+## Quick offline hotel demo (no Docker required)
+
+From the repository root, with Python 3.10+ and no additional packages:
+
+```powershell
+python pilot/demo.py --check
+python pilot/demo.py --property villa_adriatic_01
+```
+
+The check uses temporary loopback ports and exercises dry-run guest feedback,
+staff authentication, property scope, CSV export and session revocation. The
+interactive command prompts privately for a temporary password and starts both
+the guest form and staff portal in one terminal. Open the two printed localhost
+links; sign in as `demo_staff` with that password. Choose any fictional property
+listed in `properties.json`; use `--guest-port` and `--staff-port` if needed.
+
+**Important:** the guest form validates but does not store or send feedback.
+Staff analytics are separate fictional fixtures, not a live feed. No n8n,
+PostgreSQL, external API, mail service or real hotel information is used.
+The launcher creates an isolated account store outside the repository and
+normally removes it when stopped with Ctrl+C. A forced process termination
+can leave a temporary directory; delete only the matching `guestpulse-demo-*`
+directory after verifying the process has stopped. On Windows, use a private
+OS account/temp directory. The loopback applications are not public services.
+For genuine synthetic end-to-end feedback ingestion, use the separate
+disposable integration stack described below.
+
 ## Try the guest form on your PC
 
 From the repository root:
