@@ -1,8 +1,9 @@
 'use strict';
 const el=id=>document.getElementById(id);
-let snapshot=null, generation=0, currentUser=null;
+let snapshot=null, generation=0, currentUser=null, exporting=false;
 function node(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n}
-function showSignIn(message=''){generation++;snapshot=null;currentUser=null;el('dashboard').hidden=true;el('signin').hidden=false;el('boot').hidden=true;el('login-status').textContent=message;for(const id of ['metrics','ratings','sentiment','daily'])el(id).replaceChildren();el('property-name').textContent='';el('identity').textContent='';el('notice').textContent=''}
+function updateExport(){el('export').disabled=!snapshot||!currentUser||exporting||el('refresh').disabled||el('logout').disabled}
+function showSignIn(message=''){generation++;snapshot=null;currentUser=null;el('dashboard').hidden=true;el('signin').hidden=false;el('boot').hidden=true;el('login-status').textContent=message;for(const id of ['metrics','ratings','sentiment','daily'])el(id).replaceChildren();el('property-name').textContent='';el('identity').textContent='';el('notice').textContent='';el('export-status').textContent='';el('refresh').disabled=false;updateExport()}
 async function api(path,body){
  const options={cache:'no-store',signal:AbortSignal.timeout(20000)};
  if(body!==undefined){options.method='POST';options.headers={'Content-Type':'application/json'};options.body=JSON.stringify(body)}
@@ -20,16 +21,39 @@ el('login').addEventListener('submit',async e=>{
  finally{button.disabled=false}
 });
 el('logout').addEventListener('click',async()=>{
- const button=el('logout');button.disabled=true;
+ const button=el('logout');button.disabled=true;updateExport();
  try{await api('/api/logout',{});showSignIn('Signed out.')}
  catch(e){el('notice').textContent='Unable to confirm sign-out. Retry before leaving the device.'}
- finally{button.disabled=false}
+ finally{button.disabled=false;updateExport()}
 });
 async function refresh(){
- const ticket=++generation;el('refresh').disabled=true;el('notice').textContent='Loading private analytics…';
+ const ticket=++generation;el('refresh').disabled=true;el('export-status').textContent='';updateExport();el('notice').textContent='Loading private analytics…';
  try{const data=await api('/api/summary');if(ticket!==generation)return;if(!currentUser||data.property_id!==currentUser.property_id||!Array.isArray(data.rows)||data.rows.some(r=>r.property_id!==currentUser.property_id))throw Error('Unexpected property response');snapshot=data;render()}
  catch(e){if(ticket!==generation)return;if(e.status===401)showSignIn('Session expired. Sign in again.');else{snapshot=null;for(const id of ['metrics','ratings','sentiment','daily'])el(id).replaceChildren();el('notice').textContent=e.message}}
- finally{el('refresh').disabled=false}
+ finally{if(ticket===generation){el('refresh').disabled=false;updateExport()}}
+}
+async function exportCSV(){
+ if(el('export').disabled)return;
+ const ticket=generation, user=currentUser, days=Number(el('range').value);
+ if(![7,30,90].includes(days))return;
+ const stillCurrent=()=>ticket===generation&&user===currentUser&&!el('logout').disabled;
+ exporting=true;updateExport();el('export-status').textContent='Preparing aggregate CSV…';
+ try{
+  const response=await fetch('/api/report.csv?days='+days,{cache:'no-store',signal:AbortSignal.timeout(20000)});
+  if(!stillCurrent())return;
+  if(response.status===401){showSignIn('Session expired. Sign in again.');return}
+  if(!response.ok||!(response.headers.get('Content-Type')||'').startsWith('text/csv;'))throw Error('Report unavailable. Try again.');
+  const match=(response.headers.get('Content-Disposition')||'').match(/^attachment; filename="([A-Za-z0-9_-]+\.csv)"$/);
+  if(!match||!match[1].startsWith('guestpulse-'+user.property_id+'-'))throw Error('Unexpected report response.');
+  const blob=await response.blob();
+  if(!stillCurrent())return;
+  if(blob.size>500000)throw Error('Unexpected report size.');
+  const url=URL.createObjectURL(blob),link=node('a');
+  link.href=url;link.download=match[1];document.body.append(link);
+  try{link.click()}finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+  el('export-status').textContent='CSV prepared for download. Keep it private.';
+ }catch(e){if(stillCurrent())el('export-status').textContent='Unable to prepare CSV. Try again.'}
+ finally{exporting=false;updateExport()}
 }
 function shiftDay(day,offset){
  const date=new Date(day+'T00:00:00Z');date.setUTCDate(date.getUTCDate()+offset);return date.toISOString().slice(0,10)
@@ -72,4 +96,4 @@ function render(){
  el('daily').replaceChildren(...[...days].sort((a,b)=>b[0].localeCompare(a[0])).slice(0,14).map(([day,a])=>{const tr=node('tr');for(const v of [day,a[0],(a[1]/a[0]).toFixed(2),a[2]])tr.append(node('td',v));return tr}));
  if(!days.size){const tr=node('tr'),td=node('td','No feedback in this period');td.colSpan=4;tr.append(td);el('daily').append(tr)}
 }
-el('refresh').addEventListener('click',refresh);el('range').addEventListener('change',render);initialize();
+el('export').addEventListener('click',exportCSV);el('refresh').addEventListener('click',refresh);el('range').addEventListener('change',render);initialize();

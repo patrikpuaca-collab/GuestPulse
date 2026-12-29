@@ -56,6 +56,22 @@ portal on shared systems.** That development-only admin dashboard has
 unauthenticated aggregate endpoints. The portal is a separate server on
 8767 and does not expose those endpoints or the review assistant.
 
+## Download a CSV report
+
+Select 7, 30 or 90 days and choose **Export CSV**. The authenticated server
+generates a fresh property-scoped snapshot (which can differ from the displayed
+snapshot if new feedback arrives). It includes one row per UTC date, including
+today (potentially partial) and days with zero feedback. Columns contain data
+mode, total feedback, count-weighted average rating (blank when empty), urgent
+and escalation flags, review eligibility (not a count of invitations sent),
+rating 1–5 counts and positive/neutral/negative sentiment counts. The filename
+identifies the fictional property, mode and inclusive date range. No raw guest
+details, comments or staff identity are exported. Source records with unexpected
+fields, date, property, type or classification are rejected; a UTC date rollover
+during a database read can require a refresh. Downloaded files remain on the
+device after sign-out: keep them private and delete when no longer needed.
+Synthetic data only; **do not use with real guest information**.
+
 ## Security model and limits
 
 - Password verifiers use scrypt, independent random salts and constant-time

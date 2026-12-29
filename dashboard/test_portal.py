@@ -1,3 +1,6 @@
+import csv
+import datetime as dt
+import io
 import http.client
 import json
 import os
@@ -110,6 +113,71 @@ class PortalTests(unittest.TestCase):
         with patch.object(portal,"demo_rows",return_value=portal.demo_rows("marina_boutique")):
             self.assertEqual(self.req("/api/summary",cookie=a)[0],503)
 
+    def test_report_access_and_ranges(self):
+        with patch.object(portal,"summary") as mock:
+            self.assertEqual(self.req("/api/report.csv?days=7")[0],401)
+            mock.assert_not_called()
+        for username,prop in (("villa_staff","villa_adriatic_01"),("lavanda_staff","hotel_lavanda")):
+            cookie=self.sign_in(username)
+            summary=json.loads(self.req("/api/summary",cookie=cookie)[1])
+            for days in (7,30,90):
+                status,body,headers=self.req(f"/api/report.csv?days={days}",cookie=cookie)
+                self.assertEqual(status,200)
+                self.assertEqual(headers["Cache-Control"],"no-store")
+                self.assertEqual(headers["Content-Type"],"text/csv; charset=utf-8")
+                end=dt.date.fromisoformat(summary["as_of"])
+                start=end-dt.timedelta(days=days-1)
+                self.assertEqual(headers["Content-Disposition"],f'attachment; filename="guestpulse-{prop}-fictional-{start}-{end}.csv"')
+                rows=list(csv.DictReader(io.StringIO(body.decode())))
+                self.assertEqual([r["date_utc"] for r in rows],[(start+dt.timedelta(days=i)).isoformat() for i in range(days)])
+                for row in rows:
+                    source=[r for r in summary["rows"] if r["day"]==row["date_utc"]]
+                    total=sum(r["count"] for r in source)
+                    self.assertEqual(row["data_mode"],"fictional")
+                    self.assertEqual(int(row["feedback_count"]),total)
+                    self.assertEqual(row["average_rating"],f'{sum(r["rating"]*r["count"] for r in source)/total:.2f}' if total else "")
+                    for field,key in (("urgent_flags","urgent"),("escalation_flags","escalated"),("review_eligible","eligible")):
+                        self.assertEqual(int(row[field]),sum(r["count"] for r in source if r[key]))
+                    for rating in range(1,6):
+                        self.assertEqual(int(row[f"rating_{rating}"]),sum(r["count"] for r in source if r["rating"]==rating))
+                    for field,value in (("positive","happy"),("neutral","neutral"),("negative","unhappy")):
+                        self.assertEqual(int(row[field]),sum(r["count"] for r in source if r["sentiment"]==value))
+                for forbidden in ("guest_name","email","feedback_text",username,prop):
+                    self.assertNotIn(forbidden,body.decode())
+            for path in ("/api/report.csv","/api/report.csv?days=8","/api/report.csv?days=7&property_id=marina_boutique","/api/report.csv?days=7&days=30"):
+                self.assertEqual(self.req(path,cookie=cookie)[0],404)
+            self.req("/api/logout",{},cookie=cookie)
+            self.assertEqual(self.req("/api/report.csv?days=7",cookie=cookie)[0],401)
+
+    def test_report_malformed_source_fails_closed(self):
+        cookie=self.sign_in()
+        good=portal.demo_rows("villa_adriatic_01")[0]
+        for field,value in (("property_id","hotel_lavanda"),("day","=malicious@example.test"),("day","2026-02-30"),
+                            ("sentiment","=malicious@example.test"),("rating",True),("count",-1),
+                            ("urgent","false"),("eligible",1),("count",1.5)):
+            with self.subTest(field=field,value=value),patch.object(portal,"demo_rows",return_value=[dict(good,**{field:value})]):
+                status,body,headers=self.req("/api/report.csv?days=7",cookie=cookie)
+                self.assertEqual(status,503)
+                self.assertNotIn("Content-Disposition",headers)
+                self.assertNotIn(b"malicious",body)
+                self.assertEqual(self.req("/api/summary",cookie=cookie)[0],503)
+
+    def test_report_empty_day_and_weighted_average(self):
+        prop="villa_adriatic_01"
+        row=dict(day="2028-02-29",property_id=prop,rating=5,sentiment="happy",urgent=False,escalated=False,eligible=True,count=2)
+        snapshot={"as_of":"2028-03-01","property_id":prop,"mode":"synthetic-live",
+                  "rows":[row,dict(row,rating=2,sentiment="unhappy",urgent=True,escalated=True,eligible=False,count=1)]}
+        body,filename=portal.report_csv(snapshot,7)
+        data=list(csv.DictReader(io.StringIO(body.decode())))
+        self.assertIn("synthetic-live",filename)
+        self.assertEqual(data[-2]["date_utc"],"2028-02-29")
+        self.assertEqual(data[-2]["average_rating"],"4.00")
+        self.assertEqual(data[-2]["feedback_count"],"3")
+        self.assertEqual(data[-2]["review_eligible"],"2")
+        self.assertEqual(data[-1]["average_rating"],"")
+        self.assertEqual(data[-1]["feedback_count"],"0")
+        self.assertEqual(data[-1]["positive"],"0")
+
     def test_bad_password_and_origin(self):
         for username in ("villa_staff","unknown_user"):
             code,body,h=self.req("/api/login",{"username":username,"password":"bad"})
@@ -134,8 +202,10 @@ class PortalTests(unittest.TestCase):
     def test_expired_and_disabled(self):
         now=[0.0];self.http.sessions=portal.Sessions(ttl=10,clock=lambda:now[0])
         a=self.sign_in();now[0]=11;self.assertEqual(self.req("/api/summary",cookie=a)[0],401)
+        self.assertEqual(self.req("/api/report.csv?days=7",cookie=a)[0],401)
         b=self.sign_in("disabled_staff");self.accounts.disable("disabled_staff")
         self.assertEqual(self.req("/api/me",cookie=b)[0],401)
+        self.assertEqual(self.req("/api/report.csv?days=7",cookie=b)[0],401)
 
     def test_login_rate_limit(self):
         self.http.login_budget=portal.RateBudget(1)

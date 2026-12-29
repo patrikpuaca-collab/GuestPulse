@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Private, local-only hotel staff portal; synthetic preview, not production auth."""
 import argparse
+import csv
+import io
 import datetime as dt
 import getpass
 import hashlib
@@ -169,13 +171,61 @@ def live_rows(prop):
         raise ValueError("Invalid upstream response")
     return records
 
+REPORT_PATHS = {f"/api/report.csv?days={days}":days for days in (7,30,90)}
+SENTIMENTS = ("happy","neutral","unhappy")
+
+def valid_row(row, prop, end):
+    if not isinstance(row,dict) or set(row)!=ROW_FIELDS or row["property_id"]!=prop:
+        return False
+    try:
+        day=dt.date.fromisoformat(row["day"])
+    except (TypeError,ValueError):
+        return False
+    return (row["day"]==day.isoformat() and end-dt.timedelta(days=89)<=day<=end
+            and type(row["rating"]) is int and 1<=row["rating"]<=5
+            and type(row["count"]) is int and 1<=row["count"]<=2147483647
+            and row["sentiment"] in SENTIMENTS
+            and all(type(row[key]) is bool for key in ("urgent","escalated","eligible")))
+
 def summary(prop, live=False):
     rows=live_rows(prop) if live else demo_rows(prop)
     # Fail closed if unexpected identities or unrelated tenant rows reach the boundary.
-    if any(not isinstance(row,dict) or set(row)!=ROW_FIELDS or row["property_id"]!=prop for row in rows):
+    end=dt.datetime.now(dt.timezone.utc).date()
+    if not isinstance(rows,list) or any(not valid_row(row,prop,end) for row in rows):
         raise ValueError("Invalid scoped response")
     return {"property_id":prop,"property_name":PROPERTIES[prop]["name"],"mode":"synthetic-live" if live else "fictional",
-            "as_of":dt.datetime.now(dt.timezone.utc).date().isoformat(),"rows":rows}
+            "as_of":end.isoformat(),"rows":rows}
+
+def report_csv(snapshot, days):
+    """Export a validated aggregate snapshot, including days with no feedback."""
+    if days not in REPORT_PATHS.values():
+        raise ValueError("Invalid report range")
+    end=dt.date.fromisoformat(snapshot["as_of"])
+    start=end-dt.timedelta(days=days-1)
+    prop,mode=snapshot["property_id"],snapshot["mode"]
+    if prop not in PROPERTIES or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}",prop) or mode not in ("fictional","synthetic-live"):
+        raise ValueError("Invalid report identity")
+    grouped={}
+    for row in snapshot["rows"]:
+        if not valid_row(row,prop,end):
+            raise ValueError("Invalid report row")
+        if row["day"]>=start.isoformat():
+            grouped.setdefault(row["day"],[]).append(row)
+    buffer=io.StringIO(newline="")
+    writer=csv.writer(buffer)
+    writer.writerow(["date_utc","data_mode","feedback_count","average_rating","urgent_flags",
+                     "escalation_flags","review_eligible","rating_1","rating_2","rating_3",
+                     "rating_4","rating_5","positive","neutral","negative"])
+    for offset in range(days):
+        day=(start+dt.timedelta(days=offset)).isoformat()
+        rows=grouped.get(day,[])
+        total=sum(r["count"] for r in rows)
+        avg=f'{sum(r["rating"]*r["count"] for r in rows)/total:.2f}' if total else ""
+        writer.writerow([day,mode,total,avg,
+            *(sum(r["count"] for r in rows if r[key]) for key in ("urgent","escalated","eligible")),
+            *(sum(r["count"] for r in rows if r["rating"]==rating) for rating in range(1,6)),
+            *(sum(r["count"] for r in rows if r["sentiment"]==sentiment) for sentiment in SENTIMENTS)])
+    return buffer.getvalue().encode("utf-8"),f"guestpulse-{prop}-{mode}-{start}-{end}.csv"
 
 class PortalServer(BoundedServer):
     def __init__(self,address,accounts,live=False,**kwargs):
@@ -191,6 +241,10 @@ class PortalHandler(LocalHandler):
         if cookie:
             self.send_header("Set-Cookie",cookie)
             self.pending_cookie=None
+        attachment=getattr(self,"pending_attachment",None)
+        if attachment:
+            self.send_header("Content-Disposition",f'attachment; filename="{attachment}"')
+            self.pending_attachment=None
         super().end_headers()
 
     def token_from_cookie(self):
@@ -233,7 +287,7 @@ class PortalHandler(LocalHandler):
             file,kind=ASSETS[self.path]
             self.send(200,(ROOT/file).read_bytes(),kind)
             return
-        if self.path not in ("/api/me","/api/summary"):
+        if self.path not in ("/api/me","/api/summary") and self.path not in REPORT_PATHS:
             self.send(404,{"error":"Not found"});return
         account=self.require_account()
         if not account:return
@@ -242,7 +296,13 @@ class PortalHandler(LocalHandler):
             self.send(200,{"username":username,"property_id":prop,"property_name":PROPERTIES[prop]["name"],"mode":"synthetic-live" if self.server.live else "fictional"})
             return
         try:
-            self.send(200,summary(prop,self.server.live))
+            snapshot=summary(prop,self.server.live)
+            if self.path in REPORT_PATHS:
+                body,filename=report_csv(snapshot,REPORT_PATHS[self.path])
+                self.pending_attachment=filename
+                self.send(200,body,"text/csv; charset=utf-8")
+            else:
+                self.send(200,snapshot)
         except (ValueError,OSError,subprocess.SubprocessError):
             self.send(503,{"error":"Property analytics unavailable"})
 
