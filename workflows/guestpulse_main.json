@@ -1208,9 +1208,10 @@
   "pinData": {},
   "settings": {
     "executionOrder": "v1",
-    "saveDataErrorExecution": "all",
-    "saveDataSuccessExecution": "all",
-    "saveManualExecutions": true,
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
     "errorWorkflow": "REPLACE_WITH_GUESTPULSE_ERROR_HANDLER_WORKFLOW_ID"
   },
   "active": false,
