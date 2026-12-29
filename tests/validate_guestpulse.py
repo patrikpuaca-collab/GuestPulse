@@ -7,6 +7,10 @@ for f in fixtures: json.loads(f.read_text())
 print('PASS: 22 fixture JSON files parse')
 for f in sorted((root/'workflows').glob('*.json')):
     d = json.loads(f.read_text()); assert d['active'] is False
+    assert d['settings']['saveDataErrorExecution'] == 'none'
+    assert d['settings']['saveDataSuccessExecution'] == 'none'
+    assert d['settings']['saveManualExecutions'] is False
+    assert d['settings']['saveExecutionProgress'] is False
     names = {n['name'] for n in d['nodes']}; assert len(names)==len(d['nodes'])
     for source, outputs in d['connections'].items():
         assert source in names
