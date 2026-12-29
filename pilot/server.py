@@ -177,6 +177,7 @@ def forward(event, token, port):
 
 class Handler(BaseHTTPRequestHandler):
     token = None
+    demo_mode = "demo"
     n8n_port = 5678
     # No query strings or payloads are written to access logs.
     def log_message(self, fmt, *args):
@@ -223,12 +224,15 @@ class Handler(BaseHTTPRequestHandler):
             self.send(400, {"error": "Invalid path"})
             return
         if path == "/api/properties":
-            self.send(200, {"properties": PROPERTIES, "mode": "synthetic-live" if self.token else "demo"})
+            self.send(200, {"properties": PROPERTIES, "mode": "synthetic-live" if self.token else self.demo_mode})
         elif path in ASSETS:
             name, kind = ASSETS[path]
             self.send(200, (ROOT / name).read_bytes(), kind)
         else:
             self.send(404, {"error": "Not found"})
+
+    def demo_feedback(self, event):
+        self.send(200, {"status": "demo", "message": "Demo validated; nothing stored or sent."})
 
     def do_POST(self):
         if not self.local():
@@ -261,7 +265,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send(400, {"error": "Invalid feedback. Check property, rating, length, consent and fictional email."})
             return
         if not self.token:
-            self.send(200, {"status": "demo", "message": "Demo validated; nothing stored or sent."})
+            self.demo_feedback(event)
             return
         try:
             status = forward(event, self.token, self.n8n_port)

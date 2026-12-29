@@ -110,5 +110,15 @@ function response(status, data) {return {status,ok:status>=200&&status<300,json:
  assert.equal(b.el('mode').textContent,b.copy.it.live);
  b.responses.push(response(503,{}),response(200,{status:'duplicate_suppressed'}));await b.submit();await b.submit();
  assert.deepEqual(b.calls[0],b.calls[1]);assert.equal(b.el('status').textContent,b.copy.it.liveDone);
+ for(const lang of locales){
+  b=makeBrowser({mode:'linked-demo',languages:[lang]});await b.ready;
+  assert.equal(b.el('mode').textContent,b.copy[lang].linked);
+  b.responses.push(new Error('uncertain'),response(200,{status:'linked_duplicate'}));await b.submit();await b.submit();
+  assert.deepEqual(b.calls[0],b.calls[1]);assert.equal(b.el('status').textContent,b.copy[lang].linkedDone);
+  b.restart();b.rating(5);b.responses.push(response(201,{status:'linked_demo'}));await b.submit();
+  assert.equal(b.el('status').textContent,b.copy[lang].linkedDone);
+  b.restart();b.rating(3);b.responses.push(response(409,{status:'linked_full'}));await b.submit();
+  assert.equal(b.el('status').textContent,b.copy[lang].linkedFull);assert.equal(b.el('submit').disabled,true);
+ }
  console.log('PASS: all six locale dictionaries, language selection, neutral consent, privacy messages, retries, rejection, duplicate click and reset.');
 })().catch(err=>{console.error(err);process.exitCode=1;});

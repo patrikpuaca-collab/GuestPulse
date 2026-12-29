@@ -3,6 +3,9 @@
 import argparse
 from contextlib import contextmanager, ExitStack
 import csv
+from collections import Counter
+import datetime as dt
+import hashlib
 import getpass
 import http.client
 import io
@@ -23,9 +26,84 @@ sys.path.insert(0, str(ROOT))
 from pilot import server as guest
 from dashboard import portal
 
+class DemoStore:
+    """Bounded, process-local aggregate store. No raw feedback or email retained."""
+    def __init__(self, capacity=1000):
+        self.capacity=capacity
+        self.lock=threading.Lock()
+        self.seen=set()
+        self.counts=Counter()
+
+    def accept(self,event):
+        prop=event["property_id"]
+        # Upstream validation supplied a known property and canonical UUID.
+        key=hashlib.sha256((prop+":"+event["event_id"]).encode()).digest()
+        rating=event["rating"]
+        day=dt.datetime.now(dt.timezone.utc).date().isoformat()
+        sentiment="happy" if rating>=4 else "unhappy" if rating<=2 else "neutral"
+        # This offline preview uses rating-only classification, not the n8n keyword logic.
+        group=(prop,day,rating,sentiment,False,rating<=2,event["review_invite_consent"])
+        with self.lock:
+            if key in self.seen:
+                return "linked_duplicate"
+            if len(self.seen)>=self.capacity:
+                return "full"
+            self.seen.add(key)
+            self.counts[group]+=1
+            return "linked_demo"
+
+    def snapshot(self,prop):
+        end=dt.datetime.now(dt.timezone.utc).date()
+        first=(end-dt.timedelta(days=89)).isoformat()
+        with self.lock:
+            rows=[dict(property_id=p,day=d,rating=r,sentiment=s,urgent=u,escalated=e,eligible=i,count=n)
+                  for (p,d,r,s,u,e,i),n in self.counts.items()
+                  if p==prop and first<=d<=end.isoformat()]
+        return {"property_id":prop,"property_name":portal.PROPERTIES[prop]["name"],
+                "mode":"fictional","as_of":end.isoformat(),"rows":rows}
+
 class DemoHandler(guest.Handler):
     # Even if the normal gateway has an environment token, this handler never forwards.
     token = None
+    demo_mode = "linked-demo"
+
+    def demo_feedback(self,event):
+        status=self.server.store.accept(event)
+        if status=="full":
+            self.send(409,{"status":"linked_full","error":"Demo capacity reached. Restart the preview to reset."})
+        else:
+            self.send(201 if status=="linked_demo" else 200,{"status":status})
+
+class DemoPortalHandler(portal.PortalHandler):
+    """Reuse the portal's authentication and assets; change only the analytics source."""
+    def do_GET(self):
+        if self.path!="/api/summary" and self.path not in portal.REPORT_PATHS:
+            return super().do_GET()
+        if not self.local():
+            return
+        account=self.require_account()
+        if not account:
+            return
+        _,prop=account
+        try:
+            snapshot=self.server.store.snapshot(prop)
+            if self.path in portal.REPORT_PATHS:
+                body,filename=portal.report_csv(snapshot,portal.REPORT_PATHS[self.path])
+                self.pending_attachment=filename
+                self.send(200,body,"text/csv; charset=utf-8")
+            else:
+                self.send(200,snapshot)
+        except (ValueError,OSError):
+            self.send(503,{"error":"Property analytics unavailable"})
+
+class DemoPortalServer(guest.BoundedServer):
+    def __init__(self,address,accounts,store):
+        self.accounts=accounts
+        self.store=store
+        self.sessions=portal.Sessions()
+        self.live=False
+        self.login_budget=guest.RateBudget(12)
+        super().__init__(address,DemoPortalHandler,max_workers=4)
 
 @contextmanager
 def running(server):
@@ -48,8 +126,11 @@ def preview(property_id, password, guest_port=0, staff_port=0):
         accounts.create("demo_staff", property_id, password)
         with ExitStack() as stack:
             # Close the first server if the second cannot bind.
-            gp = stack.enter_context(running(guest.BoundedServer(("127.0.0.1", guest_port), DemoHandler)))
-            sp = stack.enter_context(running(portal.PortalServer(("127.0.0.1", staff_port), accounts, live=False)))
+            store=DemoStore()
+            guest_server=guest.BoundedServer(("127.0.0.1", guest_port),DemoHandler)
+            guest_server.store=store
+            gp=stack.enter_context(running(guest_server))
+            sp=stack.enter_context(running(DemoPortalServer(("127.0.0.1", staff_port),accounts,store)))
             yield gp, sp
 
 def request(port, path, body=None, cookie=None):
@@ -84,13 +165,17 @@ def check(property_id):
         def guest_get(path): return request(gp,path)
         def staff_get(path,cookie=None): return request(sp,path,cookie=cookie)
         status,body,_=guest_get("/api/properties")
-        expect(status==200 and json.loads(body)["mode"]=="demo","guest demo mode")
+        expect(status==200 and json.loads(body)["mode"]=="linked-demo","guest demo mode")
         expect(guest_get("/feedback?"+urlencode({"property":property_id}))[0]==200,"guest form")
         payload=dict(property_id=property_id,event_id=str(uuid.uuid4()),rating=2,
                      feedback_text="Fictional feedback for test",language="en",guest_email="",
                      review_invite_consent=False,contact_consent=False)
         status,body,_=request(gp,"/api/feedback",payload)
-        expect(status==200 and json.loads(body)["status"]=="demo","feedback dry run")
+        expect(status==201 and json.loads(body)["status"]=="linked_demo","feedback ingestion")
+        status,body,_=request(gp,"/api/feedback",payload)
+        expect(status==200 and json.loads(body)["status"]=="linked_duplicate","duplicate suppression")
+        other=next(p for p in guest.PROPERTIES if p!=property_id)
+        expect(request(gp,"/api/feedback",dict(payload,property_id=other))[0]==201,"second property ingestion")
         expect(request(gp,"/api/feedback",dict(payload,property_id="invalid"))[0]==400,"unknown property denial")
         expect(guest_get("/.env")[0]==404,"no private file disclosure")
         expect(staff_get("/api/summary")[0]==401,"staff authentication")
@@ -103,14 +188,17 @@ def check(property_id):
         snapshot=json.loads(body)
         expect(snapshot["mode"]=="fictional" and snapshot["property_id"]==property_id and
                all(row["property_id"]==property_id for row in snapshot["rows"]),"property scope")
+        expect(sum(row["count"] for row in snapshot["rows"])==1,"one scoped feedback event")
+        expect(snapshot["rows"][0]["rating"]==2 and snapshot["rows"][0]["escalated"],"rating-only triage")
         status,body,headers=staff_get("/api/report.csv?days=7",cookie)
         expect(status==200 and headers.get("Content-Type","").startswith("text/csv"),"CSV export")
         rows=list(csv.DictReader(io.StringIO(body.decode())))
         expect(len(rows)==7 and all(row["data_mode"]=="fictional" for row in rows),"CSV rows")
+        expect(sum(int(row["feedback_count"]) for row in rows)==1,"CSV reconciles with staff analytics")
         expect(staff_get("/api/report.csv?days=7&property_id=invalid",cookie)[0]==404,"property override denial")
         expect(request(sp,"/api/logout",{},cookie)[0]==200,"staff logout")
         expect(staff_get("/api/summary",cookie)[0]==401,"session revocation")
-    print("DEMO CHECK PASSED: offline guest form, dry-run feedback, scoped staff analytics, CSV and logout.")
+    print("DEMO CHECK PASSED: offline guest form, deduplicated feedback, scoped staff analytics, CSV and logout.")
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
@@ -134,7 +222,7 @@ def main():
             print(f"Guest form:   http://127.0.0.1:{gp}/feedback?"+urlencode({"property":args.property}))
             print(f"Staff portal: http://127.0.0.1:{sp}/")
             print("Username: demo_staff (use the password you just chose)")
-            print("Fictional analytics are independent of guest dry runs; nothing is sent or stored from feedback.")
+            print("Submit fictional feedback, then refresh staff analytics. Only aggregate counts and hashed event IDs remain in memory; no emails are sent. Rating-only triage, no urgent keyword detection.")
             print("Press Ctrl+C to stop; the temporary account database is removed.",flush=True)
             while True:
                 time.sleep(1)

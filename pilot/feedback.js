@@ -19,6 +19,7 @@ const COPY = {
   uncertain:'Outcome unknown. Retry the identical submission; this preserves its event ID.',
   createError:'Unable to start a submission. Reload the local preview and try again.',
   demoDone:'Demo complete. Nothing was stored or sent.', liveDone:'Test accepted by the local workflow. Thank you!',
+  linked:'Connected demo — aggregate counts stay in memory until restart. No email is sent.', linkedDone:'Test counted in the local staff dashboard. Thank you!', linkedFull:'Demo is full. Restart the local preview before submitting again.',
   restart:'Start a new test'
  },
  hr: {
@@ -39,6 +40,7 @@ const COPY = {
   uncertain:'Ishod nije poznat. Ponovite isto slanje kako bi se zadržao ID događaja.',
   createError:'Slanje nije moguće započeti. Ponovno učitajte lokalni pregled i pokušajte ponovno.',
   demoDone:'Demo dovršen. Ništa nije pohranjeno ni poslano.', liveDone:'Lokalni tijek rada prihvatio je test. Hvala!',
+  linked:'Povezani demo — zbirni podaci ostaju u memoriji do ponovnog pokretanja. E-pošta se ne šalje.', linkedDone:'Test je uračunat u lokalnu nadzornu ploču osoblja. Hvala!', linkedFull:'Demo je popunjen. Ponovno pokrenite lokalni pregled prije slanja.',
   restart:'Pokreni novi test'
  },
  de: {
@@ -59,6 +61,7 @@ const COPY = {
   uncertain:'Ergebnis unbekannt. Senden Sie dieselbe Eingabe erneut; ihre Ereignis-ID bleibt erhalten.',
   createError:'Die Übermittlung konnte nicht gestartet werden. Laden Sie die lokale Vorschau neu und versuchen Sie es erneut.',
   demoDone:'Demo abgeschlossen. Nichts wurde gespeichert oder gesendet.', liveDone:'Der lokale Workflow hat den Test angenommen. Vielen Dank!',
+  linked:'Verbundene Demo — aggregierte Daten bleiben bis zum Neustart im Speicher. Keine E-Mail wird gesendet.', linkedDone:'Der Test wurde im lokalen Personal-Dashboard gezählt. Vielen Dank!', linkedFull:'Die Demo ist voll. Starten Sie die lokale Vorschau neu.',
   restart:'Neuen Test starten'
  },
  it: {
@@ -79,6 +82,7 @@ const COPY = {
   uncertain:'Esito sconosciuto. Riprova lo stesso invio per conservare l’ID evento.',
   createError:'Impossibile iniziare l’invio. Ricarica l’anteprima locale e riprova.',
   demoDone:'Demo completata. Nessun dato è stato salvato o inviato.', liveDone:'Il flusso di lavoro locale ha accettato il test. Grazie!',
+  linked:'Demo collegata — i dati aggregati restano in memoria fino al riavvio. Nessuna email viene inviata.', linkedDone:'Test conteggiato nel pannello locale del personale. Grazie!', linkedFull:'La demo è piena. Riavvia l’anteprima locale.',
   restart:'Avvia un nuovo test'
  },
  es: {
@@ -99,6 +103,7 @@ const COPY = {
   uncertain:'Resultado desconocido. Reintenta el mismo envío para conservar su ID de evento.',
   createError:'No se pudo iniciar el envío. Recarga la vista previa local y vuelve a intentarlo.',
   demoDone:'Demo completada. No se guardó ni envió nada.', liveDone:'El flujo de trabajo local aceptó la prueba. ¡Gracias!',
+  linked:'Demo conectada — los datos agregados permanecen en memoria hasta reiniciar. No se envían correos.', linkedDone:'Prueba contabilizada en el panel local del personal. ¡Gracias!', linkedFull:'La demo está llena. Reinicia la vista previa local.',
   restart:'Iniciar una nueva prueba'
  },
  ja: {
@@ -119,6 +124,7 @@ const COPY = {
   uncertain:'送信結果が不明です。同じ内容で再送信するとイベント ID が維持されます。',
   createError:'送信を開始できませんでした。ローカルプレビューを再読み込みして、もう一度お試しください。',
   demoDone:'デモが完了しました。保存・送信は行われていません。', liveDone:'ローカルのワークフローがテストを受け付けました。ありがとうございます！',
+  linked:'連携デモ — 集計データは再起動までメモリに保持されます。メールは送信されません。', linkedDone:'テスト結果がローカルのスタッフ画面に集計されました。ありがとうございます！', linkedFull:'デモの上限に達しました。ローカルプレビューを再起動してください。',
   restart:'新しいテストを開始'
  }
 };
@@ -173,13 +179,13 @@ async function start() {
   const response = await fetch('/api/properties', {cache:'no-store'});
   if (!response.ok) throw Error();
   const data = await response.json(), id = new URLSearchParams(location.search).get('property');
-  if (!data.properties || !['demo','synthetic-live'].includes(data.mode)) throw Error();
+  if (!data.properties || !['demo','synthetic-live','linked-demo'].includes(data.mode)) throw Error();
   if (!id || !Object.hasOwn(data.properties, id)) {
    propertyKey = 'unavailable'; modeKey = 'unknown'; render(); return;
   }
   if (typeof data.properties[id].name !== 'string') throw Error();
   property = id; propertyName = data.properties[id].name;
-  modeKey = data.mode === 'synthetic-live' ? 'live' : 'demo';
+  modeKey = data.mode === 'synthetic-live' ? 'live' : data.mode === 'linked-demo' ? 'linked' : 'demo';
  } catch {
   propertyKey = 'unavailable'; modeKey = 'offline';
  }
@@ -214,9 +220,12 @@ async function submit(e) {
    pending = null; statusKey = 'invalid'; submitKey = 'submit'; return;
   }
   const d = await r.json();
-  if (!r.ok || !['demo','processed','duplicate_suppressed'].includes(d.status)) throw Error();
+  if (r.status === 409 && d.status === 'linked_full' && modeKey === 'linked') {
+   finished = true; pending = null; resetForm(); statusKey = 'linkedFull'; submitKey = 'completed'; return;
+  }
+  if (!r.ok || !['demo','processed','duplicate_suppressed','linked_demo','linked_duplicate'].includes(d.status)) throw Error();
   finished = true; pending = null; resetForm();
-  statusKey = d.status === 'demo' ? 'demoDone' : 'liveDone';
+  statusKey = d.status === 'demo' ? 'demoDone' : ['linked_demo','linked_duplicate'].includes(d.status) ? 'linkedDone' : 'liveDone';
   submitKey = 'completed';
  } catch {
   statusKey = 'uncertain'; submitKey = 'retry';
