@@ -13,8 +13,13 @@ python pilot/server.py
 
 Open [Villa Adriatic test form](http://127.0.0.1:8766/feedback?property=villa_adriatic_01).
 Other fictional property IDs are listed in `pilot/properties.json`. The form is mobile
-responsive, with English/Croatian labels and six feedback language choices for
-the existing workflow. Consent is independent of rating, with both choices off
+responsive, with fully localized English, Croatian, German, Italian, Spanish and
+Japanese UI text (including validation, retry and consent messages). The supported
+browser language is selected on load, with English fallback; the visitor can
+change it, and that selection is submitted with the feedback. Locale selection
+requires no external service or persistent storage. The localized wording is a
+development draft; verify translations with native speakers before real use.
+Consent is independent of rating, with both choices off
 by default. A missing or unknown property link cannot submit.
 
 ## Generate printable QR test cards
@@ -81,9 +86,13 @@ duplicates. Demo mode does not retain or deduplicate events.
 ```bash
 python -m unittest discover -s pilot -p 'test_pilot.py'
 node --check pilot/feedback.js
+node pilot/test_feedback.cjs
 ```
 
-QR matrix tests skip if ReportLab is absent. Scanner/device verification and
+The browser contract test uses a mock DOM and fetch; it also runs via the Python
+suite when Node.js is installed. It exercises every language, consent state,
+retry identity, duplicate-click suppression and form reset. QR matrix tests skip
+if ReportLab is absent. Scanner/device verification and
 visual browser testing are separate checks. The local server intentionally
 binds to loopback and is not production-ready or designed for public traffic.
 

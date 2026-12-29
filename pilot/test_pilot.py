@@ -1,6 +1,9 @@
 import http.client
 import json
 import threading
+import shutil
+import subprocess
+from pathlib import Path
 import unittest
 import uuid
 from unittest.mock import patch
@@ -43,11 +46,21 @@ class TestPilot(unittest.TestCase):
     def post(self,data,headers=None):
         return self.request("POST","/api/feedback",data,headers)
 
+    @unittest.skipUnless(shutil.which("node"), "Node.js not installed")
+    def test_localized_browser_contract(self):
+        subprocess.run(["node", str(Path(__file__).with_name("test_feedback.cjs"))],
+                       check=True, timeout=15)
+
     def test_assets_and_private_paths(self):
         for p in ("/feedback?property=villa_adriatic_01","/feedback.css","/feedback.js","/api/properties"):
             self.assertEqual(self.request("GET",p)[0],200)
         for p in ("/server.py","/.env","/properties.json"):
             self.assertEqual(self.request("GET",p)[0],404)
+
+    def test_all_supported_feedback_languages(self):
+        for language in ("en", "hr", "de", "it", "es", "ja"):
+            with self.subTest(language=language):
+                self.assertEqual(self.post(sample(language=language))[0], 200)
 
     def test_demo_no_forward(self):
         with patch.object(server,"forward") as forward:
