@@ -31,13 +31,40 @@ async function refresh(){
  catch(e){if(ticket!==generation)return;if(e.status===401)showSignIn('Session expired. Sign in again.');else{snapshot=null;for(const id of ['metrics','ratings','sentiment','daily'])el(id).replaceChildren();el('notice').textContent=e.message}}
  finally{el('refresh').disabled=false}
 }
+function shiftDay(day,offset){
+ const date=new Date(day+'T00:00:00Z');date.setUTCDate(date.getUTCDate()+offset);return date.toISOString().slice(0,10)
+}
+function periodStats(rows,first,last){
+ const selected=rows.filter(r=>r.day>=first&&r.day<=last);
+ const total=selected.reduce((n,r)=>n+r.count,0);
+ return {rows:selected,total,average:total?selected.reduce((n,r)=>n+r.rating*r.count,0)/total:null,
+  urgent:selected.reduce((n,r)=>n+(r.urgent?r.count:0),0),escalated:selected.reduce((n,r)=>n+(r.escalated?r.count:0),0)}
+}
+function periodComparison(rows,asOf,days){
+ const start=shiftDay(asOf,1-days),current=periodStats(rows,start,asOf);
+ // The server returns only 90 UTC days; never compare against an incomplete prior window.
+ if(days*2>90)return {start,current,previous:null};
+ const previousEnd=shiftDay(start,-1),previousStart=shiftDay(start,-days);
+ return {start,current,previous:periodStats(rows,previousStart,previousEnd),previousStart,previousEnd}
+}
+function changeText(current,previous,decimals=0){
+ if(current===null||previous===null)return 'Previous period: '+(previous===null?'no feedback':previous.toFixed(decimals));
+ const delta=Number((current-previous).toFixed(decimals));
+ return 'Previous: '+previous.toFixed(decimals)+' · '+(delta>0?'+':'')+delta.toFixed(decimals)+' change'
+}
 function render(){
  if(!snapshot)return;
- const start=new Date(snapshot.as_of+'T00:00:00Z');start.setUTCDate(start.getUTCDate()-Number(el('range').value)+1);
- const first=start.toISOString().slice(0,10), rows=snapshot.rows.filter(r=>r.day>=first&&r.day<=snapshot.as_of);
- const sum=(pred=()=>true)=>rows.reduce((n,r)=>n+(pred(r)?r.count:0),0),total=sum(),avg=total?rows.reduce((n,r)=>n+r.rating*r.count,0)/total:0;
- el('notice').textContent=(snapshot.mode==='fictional'?'Fictional demo':'Local synthetic database')+' · '+first+' to '+snapshot.as_of+' UTC';
- el('metrics').replaceChildren(...[['Feedback',total],['Average rating',total?avg.toFixed(2)+' / 5':'—'],['Urgent flags',sum(r=>r.urgent)],['Escalation flags',sum(r=>r.escalated)]].map(([label,val])=>{const box=node('article',undefined,'metric');box.append(node('small',label),node('strong',val));return box}));
+ const comparison=periodComparison(snapshot.rows,snapshot.as_of,Number(el('range').value));
+ const {start:first,current,previous}=comparison,rows=current.rows,total=current.total,avg=current.average;
+ const sum=(pred=()=>true)=>rows.reduce((n,r)=>n+(pred(r)?r.count:0),0);
+ const periodLabel=previous?' · Compared with '+comparison.previousStart+' to '+comparison.previousEnd+' UTC':' · Previous period unavailable (90-day data window)';
+ el('notice').textContent=(snapshot.mode==='fictional'?'Fictional demo':'Local synthetic database')+' · '+first+' to '+snapshot.as_of+' UTC'+periodLabel+' · Today may be partial';
+ el('metrics').replaceChildren(...[
+  ['Feedback',total,current.total,previous?.total,0],
+  ['Average rating',avg===null?'—':avg.toFixed(2)+' / 5',avg,previous?.average,2],
+  ['Urgent flags',current.urgent,current.urgent,previous?.urgent,0],
+  ['Escalation flags',current.escalated,current.escalated,previous?.escalated,0]
+ ].map(([label,val,now,prior,decimals])=>{const box=node('article',undefined,'metric');box.append(node('small',label),node('strong',val));if(previous)box.append(node('small',changeText(now,prior,decimals)));return box}));
  function bars(id,items){const max=Math.max(1,...items.map(x=>x[1]));el(id).replaceChildren(...items.map(([label,count])=>{const row=node('div',undefined,'bar'),progress=node('progress');progress.max=max;progress.value=count;progress.setAttribute('aria-label',label+': '+count);row.append(node('span',label),progress,node('strong',count));return row}))}
  bars('ratings',[5,4,3,2,1].map(r=>[r+' / 5',sum(x=>x.rating===r)]));
  bars('sentiment',[['Positive','happy'],['Neutral','neutral'],['Negative','unhappy']].map(([name,value])=>[name,sum(x=>x.sentiment===value)]));
