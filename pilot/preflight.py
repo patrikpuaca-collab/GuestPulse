@@ -12,7 +12,25 @@ def strong(value):
     # Minimum-length and obvious-placeholder check, not an entropy measurement.
     return isinstance(value, str) and len(value) >= 24 and not re.search(r"replace_with|placeholder|changeme|password|example", value, re.I)
 
-def inspect(config, workflow):
+WORKFLOW_NAMES = (
+    "guestpulse_main.json",
+    "guestpulse_error_handler.json",
+    "guestpulse_ollama_enrichment_optional.json",
+)
+EXECUTION_ENV = {
+    "EXECUTIONS_DATA_SAVE_ON_SUCCESS": "none",
+    "EXECUTIONS_DATA_SAVE_ON_ERROR": "none",
+    "EXECUTIONS_DATA_SAVE_MANUAL_EXECUTIONS": "false",
+    "EXECUTIONS_DATA_SAVE_ON_PROGRESS": "false",
+}
+EXECUTION_SETTINGS = {
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": False,
+    "saveExecutionProgress": False,
+}
+
+def inspect(config, workflows):
     errors, warnings = [], []
     services = config.get("services", {})
     if not isinstance(services, dict):
@@ -73,11 +91,23 @@ def inspect(config, workflow):
             errors.append("n8n: execution pruning period must be 1–168 hours")
     except (ValueError, TypeError):
         errors.append("n8n: invalid execution pruning period")
-    if any(nenv.get(k) != "none" for k in ("EXECUTIONS_DATA_SAVE_ON_SUCCESS","EXECUTIONS_DATA_SAVE_ON_ERROR")):
-        warnings.append("n8n: execution payload saving is enabled; review retention and disable raw payload saving before real data")
-    settings = workflow.get("settings", {})
-    if settings.get("saveDataSuccessExecution") != "none" or settings.get("saveDataErrorExecution") != "none" or settings.get("saveManualExecutions") is not False:
-        warnings.append("Main workflow export overrides execution-saving defaults; audit imported workflow settings before any real guest data")
+    for key, expected in EXECUTION_ENV.items():
+        if nenv.get(key) != expected:
+            errors.append(f"n8n: {key} must be {expected} for payload minimization")
+        # n8n also supports file-based environment values; fail closed if used here.
+        if key + "_FILE" in nenv:
+            errors.append(f"n8n: {key}_FILE is not allowed by this pilot gate")
+    for name in WORKFLOW_NAMES:
+        workflow = workflows.get(name)
+        settings = workflow.get("settings") if isinstance(workflow, dict) else None
+        if not isinstance(settings, dict):
+            errors.append(f"{name}: missing workflow execution settings")
+            continue
+        for key, expected in EXECUTION_SETTINGS.items():
+            value = settings.get(key)
+            if type(value) is not type(expected) or value != expected:
+                errors.append(f"{name}: {key} must be {expected!r}")
+    warnings.append("Verify the actual imported workflow settings; this gate does not erase historical payloads or protect other data stores")
     if not all(name in services for name in ("postgres","n8n","mailpit")):
         warnings.append("A complete disposable Mailpit-backed stack is required for end-to-end testing")
     warnings.append("Preflight cannot verify imported SMTP/Sheets credentials, firewall, actual running containers, TLS, backups, tenant authorization or privacy obligations")
@@ -93,8 +123,9 @@ def main():
         r = subprocess.run(["docker","compose","--profile","*","config","--format","json"],
                            cwd=root, text=True, capture_output=True, timeout=30, check=True)
         config = json.loads(r.stdout)
-        workflow = json.loads((root/"workflows"/"guestpulse_main.json").read_text(encoding="utf-8"))
-        errors, warnings = inspect(config, workflow)
+        workflows = {name: json.loads((root/"workflows"/name).read_text(encoding="utf-8"))
+                     for name in WORKFLOW_NAMES}
+        errors, warnings = inspect(config, workflows)
     except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
         parser.exit(2, "Preflight could not read local Compose configuration. Check Docker and .env; details withheld to avoid leaking secrets.\n")
     for error in errors:

@@ -16,7 +16,7 @@ gate, not a production deployment template or security/compliance certification.
 | Local resource exhaustion | 60 feedback attempts per rolling 60 seconds, 8 active workers, backlog 16, 5-second socket inactivity timeout, Retry-After on overload | Global local budget, not per-tenant/IP; no total request deadline; restart resets budget |
 | Credential exposure / SSRF | Fixed loopback upstream, proxy and redirects disabled, token server-side only, bounded response size | Operator must verify actual n8n credential and SMTP configuration |
 | Duplicate submission | Browser retains event ID on uncertain outcome; n8n atomic insert deduplicates | No durable replay result or transactional delivery/outbox |
-| Real guest identity exposure | Only synthetic email domain, no email required without consent, no raw request access logs | Free text can still contain identity; n8n export stores raw execution data by default; no real data allowed |
+| Real guest identity exposure | Only synthetic email domain, no email required without consent, no raw request access logs | Free text can still contain identity; execution payload saving is disabled in Compose and exports; historical copies and other stores remain; no real data allowed |
 
 ## Run the local configuration preflight
 
@@ -33,11 +33,26 @@ python -m unittest discover -s pilot -p 'test_*.py'
 The preflight reads **resolved** Docker Compose configuration, including optional
 profiles. It checks loopback-only published ports, disallows privileged mode,
 host networks and Docker socket mounts, checks minimum secret length and
-distinctness, verifies n8n isolation/settings, and reports retention/image
-warnings. It never prints credential values or raw Compose output. A pass
+distinctness, verifies n8n isolation/settings, and blocks unsafe execution-saving
+settings in Compose and every shipped workflow. It also reports image warnings. It never prints credential values or raw Compose output. A pass
 means the local configuration satisfies these specific checks only. It does
 not verify the actual running containers or imported credentials; the live
 synthetic CI tests are separate.
+
+## Execution history privacy
+
+The local stack disables saved success/error/manual/progress payloads in both
+Compose and all three exported workflows. The preflight rejects missing or
+unsafe values. Existing deployments must recreate the n8n container with the
+updated configuration and review or re-import workflows, including any
+published versions; exports alone do not change installed workflows.
+The obsolete `EXECUTIONS_DATA_SAVE_ON_SUCCESS` .env entry is no longer read.
+Older retained executions, database backups, guest feedback rows, Mailpit,
+Sheets and logs are not erased by this change. Review those stores separately.
+Routine diagnosis should use synthetic fixtures and the application error
+records; only enable extra diagnostics in a disposable synthetic environment.
+See [n8n execution configuration](https://docs.n8n.io/hosting/configuration/environment-variables/executions/)
+and [workflow settings](https://docs.n8n.io/workflows/settings/).
 
 ## Production launch gates (all require manual evidence)
 
@@ -52,7 +67,7 @@ synthetic CI tests are separate.
 3. **Data lifecycle:** agree on notice, minimization, optional email storage,
    access and deletion requests, retention/deletion for PostgreSQL, backups,
    n8n execution records, sheets, mail and logs. Review imported workflow
-   overrides and disable raw execution saving before real data. Confirm
+   overrides to confirm raw execution saving remains disabled before real data. Confirm
    appropriate privacy/legal review with the hotel; no blanket compliance claim.
 4. **Delivery reliability:** configure verified property review URLs and
    recipients, implement durable delivery state and retry/outbox, test

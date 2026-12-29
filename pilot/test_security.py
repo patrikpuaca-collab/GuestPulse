@@ -116,17 +116,57 @@ def config():
     p1,p2,p3,k=("a"*32,"b"*32,"c"*32,"d"*32)
     return {"services":{
         "postgres":{"image":"postgres:17-alpine","ports":[{"host_ip":"127.0.0.1","target":5432}],"environment":{"POSTGRES_PASSWORD":p1,"N8N_DB_PASSWORD":p2,"GUESTPULSE_APP_PASSWORD":p3,"POSTGRES_USER":"postgres","GUESTPULSE_APP_USER":"guestpulse_app","GUESTPULSE_DB_NAME":"guestpulse"}},
-        "n8n":{"image":"docker.n8n.io/n8nio/n8n:3.7.6","ports":[{"host_ip":"127.0.0.1","target":5678}],"environment":{"N8N_ENCRYPTION_KEY":k,"DB_POSTGRESDB_PASSWORD":p2,"DB_POSTGRESDB_USER":"n8n_app","DB_POSTGRESDB_DATABASE":"n8n","N8N_HOST":"localhost","N8N_BLOCK_ENV_ACCESS_IN_NODE":"true","N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS":"true","EXECUTIONS_DATA_PRUNE":"true","N8N_DIAGNOSTICS_ENABLED":"false","EXECUTIONS_DATA_MAX_AGE":"168","EXECUTIONS_DATA_SAVE_ON_SUCCESS":"all","EXECUTIONS_DATA_SAVE_ON_ERROR":"all"}},
+        "n8n":{"image":"docker.n8n.io/n8nio/n8n:3.7.6","ports":[{"host_ip":"127.0.0.1","target":5678}],"environment":{"N8N_ENCRYPTION_KEY":k,"DB_POSTGRESDB_PASSWORD":p2,"DB_POSTGRESDB_USER":"n8n_app","DB_POSTGRESDB_DATABASE":"n8n","N8N_HOST":"localhost","N8N_BLOCK_ENV_ACCESS_IN_NODE":"true","N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS":"true","EXECUTIONS_DATA_PRUNE":"true","N8N_DIAGNOSTICS_ENABLED":"false","EXECUTIONS_DATA_MAX_AGE":"168","EXECUTIONS_DATA_SAVE_ON_SUCCESS":"none","EXECUTIONS_DATA_SAVE_ON_ERROR":"none","EXECUTIONS_DATA_SAVE_MANUAL_EXECUTIONS":"false","EXECUTIONS_DATA_SAVE_ON_PROGRESS":"false"}},
         "mailpit":{"image":"axllent/mailpit:latest","ports":[{"host_ip":"127.0.0.1","target":8025}]}
     }}
 
+def workflows():
+    return {name: {"settings": dict(preflight.EXECUTION_SETTINGS)}
+            for name in preflight.WORKFLOW_NAMES}
+
 class PreflightTests(unittest.TestCase):
-    def test_valid_local_config_warns_of_gaps(self):
-        errors,warnings=preflight.inspect(config(),{"settings":{}})
+    def test_valid_local_config_warns_of_remaining_gaps(self):
+        errors,warnings=preflight.inspect(config(),workflows())
         self.assertEqual(errors,[])
-        self.assertTrue(any("execution payload" in w for w in warnings))
-        self.assertTrue(any("workflow export" in w for w in warnings))
+        self.assertTrue(any("historical payloads" in w for w in warnings))
         self.assertTrue(any("floating" in w for w in warnings))
+
+    def test_execution_environment_fails_closed(self):
+        for key, expected in preflight.EXECUTION_ENV.items():
+            for wrong in (None, "all" if expected == "none" else "true"):
+                with self.subTest(key=key, wrong=wrong):
+                    c=config(); env=c["services"]["n8n"]["environment"]
+                    if wrong is None: env.pop(key)
+                    else: env[key]=wrong
+                    errors,_=preflight.inspect(c,workflows())
+                    self.assertTrue(any(key in e for e in errors))
+            c=config(); c["services"]["n8n"]["environment"][key+"_FILE"]="/secret/path"
+            errors,_=preflight.inspect(c,workflows())
+            self.assertTrue(any(key+"_FILE" in e for e in errors))
+            self.assertNotIn("/secret/path", " ".join(errors))
+
+    def test_all_exports_fail_closed(self):
+        for name in preflight.WORKFLOW_NAMES:
+            for key, expected in preflight.EXECUTION_SETTINGS.items():
+                for wrong in (None, "all" if type(expected) is str else True,
+                              False if type(expected) is str else 0):
+                    with self.subTest(name=name,key=key,wrong=wrong):
+                        w=workflows()
+                        if wrong is None: w[name]["settings"].pop(key)
+                        else: w[name]["settings"][key]=wrong
+                        errors,_=preflight.inspect(config(),w)
+                        self.assertTrue(any(name in e and key in e for e in errors))
+            w=workflows(); w.pop(name)
+            errors,_=preflight.inspect(config(),w)
+            self.assertTrue(any(name in e for e in errors))
+
+    def test_actual_repository_exports(self):
+        from pathlib import Path
+        root=Path(__file__).resolve().parents[1]
+        w={name:json.loads((root/"workflows"/name).read_text(encoding="utf-8"))
+           for name in preflight.WORKFLOW_NAMES}
+        errors,_=preflight.inspect(config(),w)
+        self.assertEqual(errors,[])
 
     def test_unsafe_config(self):
         c=config()
@@ -136,7 +176,7 @@ class PreflightTests(unittest.TestCase):
         c["services"]["n8n"]["volumes"]=[{"source":"/var/run/docker.sock","target":"/sock"}]
         c["services"]["n8n"]["environment"]["N8N_ENCRYPTION_KEY"]="REPLACE_WITH_LONG_SECRET_VALUE"
         c["services"]["n8n"]["environment"]["EXECUTIONS_DATA_PRUNE"]="false"
-        errors,warnings=preflight.inspect(c,{"settings":{}})
+        errors,warnings=preflight.inspect(c,workflows())
         for expected in ("loopback","pin an explicit","privileged","Docker socket","placeholder","PRUNE"):
             self.assertTrue(any(expected in e for e in errors),expected)
         self.assertNotIn("REPLACE_WITH_LONG_SECRET_VALUE"," ".join(errors+warnings))
@@ -144,7 +184,7 @@ class PreflightTests(unittest.TestCase):
     def test_shared_secrets_and_databases_rejected(self):
         c=config(); n=c["services"]["n8n"]["environment"];p=c["services"]["postgres"]["environment"]
         n["N8N_ENCRYPTION_KEY"]=p["POSTGRES_PASSWORD"];n["DB_POSTGRESDB_DATABASE"]="guestpulse";n["DB_POSTGRESDB_USER"]="postgres"
-        errors,_=preflight.inspect(c,{})
+        errors,_=preflight.inspect(c,workflows())
         for word in ("distinct","separate","non-superuser"):
             self.assertTrue(any(word in e for e in errors))
 
