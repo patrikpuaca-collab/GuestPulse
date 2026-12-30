@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import uuid
@@ -60,6 +61,13 @@ def manifest_path(archive):
     return archive.with_suffix(".json")
 
 
+def manifest_object(pairs):
+    record = dict(pairs)
+    if len(record) != len(pairs):
+        raise ValueError("Duplicate backup manifest field")
+    return record
+
+
 def backup(directory):
     directory = private_dir(directory, create=True)
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -104,10 +112,23 @@ def verify(archive):
     private_file(manifest)
     if manifest.stat().st_size > 8192:
         raise ValueError("Oversized backup manifest")
-    record = json.loads(manifest.read_text())
-    if (not isinstance(record, dict) or record.get("format") != 1 or record.get("database") != DB or
-            record.get("file") != archive.name or record.get("bytes") != archive.stat().st_size or
-            record.get("sha256") != digest(archive)):
+    try:
+        record = json.loads(manifest.read_text(encoding="utf-8"), object_pairs_hook=manifest_object)
+    except RecursionError as error:
+        raise ValueError("Invalid backup manifest nesting") from error
+    if (not isinstance(record, dict) or set(record) != {"format", "database", "file", "bytes", "sha256", "created_utc"}
+            or type(record["format"]) is not int or record["format"] != 1 or record["database"] != DB
+            or record["file"] != archive.name or type(record["bytes"]) is not int
+            or record["bytes"] <= 0 or record["bytes"] != archive.stat().st_size
+            or not isinstance(record["sha256"], str) or not re.fullmatch(r"[a-f0-9]{64}", record["sha256"])
+            or not isinstance(record["created_utc"], str)
+            or not re.fullmatch(r"[0-9]{8}T[0-9]{6}Z", record["created_utc"])):
+        raise ValueError("Invalid backup manifest metadata")
+    try:
+        dt.datetime.strptime(record["created_utc"], "%Y%m%dT%H%M%SZ")
+    except ValueError as error:
+        raise ValueError("Invalid backup manifest creation timestamp") from error
+    if record["sha256"] != digest(archive):
         raise ValueError("Backup manifest or SHA-256 integrity check failed")
     with archive.open("rb") as source:
         run(["pg_restore", "--list"], source=source)

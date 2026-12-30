@@ -18,7 +18,7 @@ python scripts/recovery.py verify "C:\path\to\guestpulse-...dump"
 python scripts/recovery.py drill "C:\path\to\guestpulse-...dump"
 ```
 
-The backup is a PostgreSQL custom-format dump of the `guestpulse` schema plus a matching JSON manifest (size, SHA-256, creation time, archive name). Interrupted dumps are removed on normal exception handling; a crash or power failure may leave an incomplete file without a manifest, which verification rejects. Do not schedule restore drills against the real production cluster.
+The backup is a PostgreSQL custom-format dump of the `guestpulse` schema plus a matching JSON manifest (size, SHA-256, creation time, archive name). Verification requires a complete version-1 manifest with unique fields, valid metadata, and a matching digest before it checks archive readability with PostgreSQL tools. Interrupted dumps are removed on normal exception handling. A crash or power failure can leave an incomplete file without a manifest. Do not schedule restore drills against the real production cluster.
 
 Results contain only aggregate counts, not guest identity. Verification checks integrity and archive readability; SHA-256 is not a signature and doesn't defend against someone replacing both files. Restore only trusted archives you created. A restore executes the archive's SQL. The drill does not grant application access.
 

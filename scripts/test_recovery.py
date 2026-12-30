@@ -43,8 +43,9 @@ class RecoveryTests(unittest.TestCase):
             manifest_path = recovery.manifest_path(archive)
             original = json.loads(manifest_path.read_text())
             for key, invalid in (
-                ("format", 2), ("database", "other_db"),
-                ("file", "other.dump"), ("bytes", 0), ("sha256", "0" * 64),
+                ("format", 2), ("format", True), ("database", "other_db"),
+                ("file", "other.dump"), ("bytes", 0), ("bytes", float(original["bytes"])),
+                ("sha256", "0" * 64), ("created_utc", "20260230T124500Z"), ("extra", None),
             ):
                 with self.subTest(field=key):
                     manifest_path.write_text(json.dumps({**original, key: invalid}))
@@ -59,7 +60,9 @@ class RecoveryTests(unittest.TestCase):
         with patch.object(recovery, "run", side_effect=self.fake_run) as mock:
             archive = recovery.backup(self.directory)
             manifest_path = recovery.manifest_path(archive)
-            for invalid in ("not json", "[]", " " * 8193):
+            valid = manifest_path.read_text()
+            for invalid in ("not json", "[]", " " * 8193, '{"format":1,' + valid[1:],
+                            "[" * 1700 + "]" * 1700):
                 with self.subTest(length=len(invalid)):
                     manifest_path.write_text(invalid)
                     mock.reset_mock()
