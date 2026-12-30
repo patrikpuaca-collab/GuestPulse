@@ -94,6 +94,11 @@ class DashboardTests(unittest.TestCase):
         for field in ("guest_name","guest_email","booking_id","idempotency_key"):
             self.assertNotIn(field, query)
         self.assertEqual(query.count("rating <= 3 AND feedback_text"), 6)
+        with patch.object(report.subprocess, "run") as process:
+            process.return_value.stdout = "[]"
+            self.assertEqual(report.fetch("2026-12")["rows"], [])
+            self.assertEqual(process.call_args.kwargs["encoding"], "utf-8")
+            self.assertIn("騒音", process.call_args.kwargs["input"])
         server.Handler.live = True
         try:
             with patch.object(report, "fetch", return_value={"month":"2026-12","rows":[],"source":"local"}):

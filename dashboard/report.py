@@ -51,7 +51,7 @@ ROLLBACK;
 def fetch(month):
     result = subprocess.run(["docker", "compose", "exec", "-T", "postgres", "psql", "-X", "-qAt",
         "-v", "ON_ERROR_STOP=1", "-U", "guestpulse_app", "-d", "guestpulse"],
-        cwd=PROJECT, input=query(month), text=True, capture_output=True, timeout=15, check=True)
+        cwd=PROJECT, input=query(month), encoding="utf-8", capture_output=True, timeout=15, check=True)
     rows = json.loads(result.stdout)
     if not isinstance(rows, list):
         raise ValueError("Unexpected database response")
