@@ -21,3 +21,18 @@ assert.equal(r.empty.current.average,null);assert.equal(r.empty.previous.average
 assert.equal(r.leap,'2028-02-29');assert.equal(r.delta,'Previous: 5 · -2 change');assert.equal(r.positive,'Previous: 0 · +9 change');
 assert.equal(r.rating,'Previous: 3.60 · +0.73 change');assert.equal(r.noPrior,'Previous period: no feedback');assert.equal(r.zero,'Previous: 0 · 0 change');
 console.log('18 staff-portal period comparison assertions passed.');
+const modes=JSON.parse(vm.runInContext(`
+const connected={property_id:'villa_adriatic_01',mode:'linked-demo'};
+const linked={...connected,rows:[{property_id:connected.property_id}]};
+const header='attachment; filename="guestpulse-villa_adriatic_01-linked-demo-2026-12-01-2026-12-30.csv"';
+JSON.stringify({linkedLabel:modeLabel('linked-demo'),staticLabel:modeLabel('fictional'),liveLabel:modeLabel('synthetic-live'),unknown:modeLabel('constructor'),
+ scope:matchesScope(linked,connected),wrongMode:matchesScope({...linked,mode:'fictional'},connected),foreign:matchesScope({...linked,rows:[{property_id:'hotel_lavanda'}]},connected),
+ linkedPrior:comparisonForMode(rows,'2026-12-29',7,'linked-demo').previous,staticPrior:comparisonForMode(rows,'2026-12-29',7,'fictional').previous.total,
+ filename:reportFilename(header,connected),wrongFilename:reportFilename(header.replace('linked-demo','fictional'),connected),foreignFilename:reportFilename(header.replace('villa_adriatic_01','hotel_lavanda'),connected)})
+`,context));
+assert.match(modes.linkedLabel,/Rating-only triage.*Resets on restart/);
+assert.equal(modes.staticLabel,'Fictional example dataset');assert.equal(modes.liveLabel,'Local synthetic database');assert.equal(modes.unknown,null);
+assert.equal(modes.scope,true);assert.equal(modes.wrongMode,false);assert.equal(modes.foreign,false);
+assert.match(modes.filename,/-linked-demo-/);assert.equal(modes.wrongFilename,null);assert.equal(modes.foreignFilename,null);
+assert.equal(modes.linkedPrior,null);assert.equal(modes.staticPrior,5);
+console.log('12 source-label, scope, comparison and report-filename assertions passed.');

@@ -56,6 +56,16 @@ portal on shared systems.** That development-only admin dashboard has
 unauthenticated aggregate endpoints. The portal is a separate server on
 8767 and does not expose those endpoints or the review assistant.
 
+## Understand the analytics source
+
+The standalone portal labels its generated example dataset as `fictional`; the
+disposable database mode is `synthetic-live`. The [connected offline demo](../pilot/README.md)
+uses `linked-demo`, a temporary in-memory rating-only dataset that starts empty and
+resets on restart. Previous-period comparisons are disabled for that source because
+historical zeroes are not evidence of a change in real hotel feedback. The staff
+browser checks the source and assigned property before displaying a summary or
+downloading a report.
+
 ## Download a CSV report
 
 Select 7, 30 or 90 days and choose **Export CSV**. The authenticated server

@@ -162,6 +162,16 @@ class PortalTests(unittest.TestCase):
                 self.assertNotIn(b"malicious",body)
                 self.assertEqual(self.req("/api/summary",cookie=cookie)[0],503)
 
+    def test_report_distinguishes_linked_demo(self):
+        prop="villa_adriatic_01"
+        row=dict(day="2028-02-29",property_id=prop,rating=5,sentiment="happy",urgent=False,escalated=False,eligible=True,count=2)
+        snapshot={"as_of":"2028-03-01","property_id":prop,"mode":"linked-demo","rows":[row]}
+        body,filename=portal.report_csv(snapshot,7)
+        self.assertIn("-linked-demo-",filename)
+        self.assertTrue(all(r["data_mode"]=="linked-demo" for r in csv.DictReader(io.StringIO(body.decode()))))
+        with self.assertRaises(ValueError):
+            portal.report_csv(dict(snapshot,mode="unverified"),7)
+
     def test_report_empty_day_and_weighted_average(self):
         prop="villa_adriatic_01"
         row=dict(day="2028-02-29",property_id=prop,rating=5,sentiment="happy",urgent=False,escalated=False,eligible=True,count=2)

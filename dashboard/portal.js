@@ -2,6 +2,13 @@
 const el=id=>document.getElementById(id);
 let snapshot=null, generation=0, currentUser=null, exporting=false;
 function node(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n}
+const MODE_LABELS=Object.freeze({'fictional':'Fictional example dataset','synthetic-live':'Local synthetic database','linked-demo':'Connected offline demo · Rating-only triage · Resets on restart'});
+function modeLabel(mode){return Object.hasOwn(MODE_LABELS,mode)?MODE_LABELS[mode]:null}
+function matchesScope(data,user){return Boolean(user&&modeLabel(user.mode)&&data.mode===user.mode&&data.property_id===user.property_id&&Array.isArray(data.rows)&&data.rows.every(r=>r.property_id===user.property_id))}
+function reportFilename(header,user){
+ const match=(header||'').match(/^attachment; filename="([A-Za-z0-9_-]+\.csv)"$/);
+ return match&&user&&modeLabel(user.mode)&&match[1].startsWith('guestpulse-'+user.property_id+'-'+user.mode+'-')?match[1]:null
+}
 function updateExport(){el('export').disabled=!snapshot||!currentUser||exporting||el('refresh').disabled||el('logout').disabled}
 function showSignIn(message=''){generation++;snapshot=null;currentUser=null;el('dashboard').hidden=true;el('signin').hidden=false;el('boot').hidden=true;el('login-status').textContent=message;for(const id of ['metrics','ratings','sentiment','daily'])el(id).replaceChildren();el('property-name').textContent='';el('identity').textContent='';el('notice').textContent='';el('export-status').textContent='';el('refresh').disabled=false;updateExport()}
 async function api(path,body){
@@ -11,7 +18,7 @@ async function api(path,body){
  if(!r.ok){const error=new Error(data.error||'Local service unavailable');error.status=r.status;throw error}return data
 }
 async function initialize(){
- try{const user=await api('/api/me');currentUser=user;el('signin').hidden=true;el('dashboard').hidden=false;el('boot').hidden=true;el('property-name').textContent=user.property_name;el('identity').textContent='Signed in as '+user.username;await refresh()}
+ try{const user=await api('/api/me');if(!modeLabel(user.mode))throw Error('Unknown analytics source');currentUser=user;el('signin').hidden=true;el('dashboard').hidden=false;el('boot').hidden=true;el('property-name').textContent=user.property_name;el('identity').textContent='Signed in as '+user.username;await refresh()}
  catch(e){showSignIn(e.status===401?'':e.message)}
 }
 el('login').addEventListener('submit',async e=>{
@@ -28,7 +35,7 @@ el('logout').addEventListener('click',async()=>{
 });
 async function refresh(){
  const ticket=++generation;el('refresh').disabled=true;el('export-status').textContent='';updateExport();el('notice').textContent='Loading private analytics…';
- try{const data=await api('/api/summary');if(ticket!==generation)return;if(!currentUser||data.property_id!==currentUser.property_id||!Array.isArray(data.rows)||data.rows.some(r=>r.property_id!==currentUser.property_id))throw Error('Unexpected property response');snapshot=data;render()}
+ try{const data=await api('/api/summary');if(ticket!==generation)return;if(!matchesScope(data,currentUser))throw Error('Unexpected analytics source or property');snapshot=data;render()}
  catch(e){if(ticket!==generation)return;if(e.status===401)showSignIn('Session expired. Sign in again.');else{snapshot=null;for(const id of ['metrics','ratings','sentiment','daily'])el(id).replaceChildren();el('notice').textContent=e.message}}
  finally{if(ticket===generation){el('refresh').disabled=false;updateExport()}}
 }
@@ -43,13 +50,13 @@ async function exportCSV(){
   if(!stillCurrent())return;
   if(response.status===401){showSignIn('Session expired. Sign in again.');return}
   if(!response.ok||!(response.headers.get('Content-Type')||'').startsWith('text/csv;'))throw Error('Report unavailable. Try again.');
-  const match=(response.headers.get('Content-Disposition')||'').match(/^attachment; filename="([A-Za-z0-9_-]+\.csv)"$/);
-  if(!match||!match[1].startsWith('guestpulse-'+user.property_id+'-'))throw Error('Unexpected report response.');
+  const filename=reportFilename(response.headers.get('Content-Disposition'),user);
+  if(!filename)throw Error('Unexpected report response.');
   const blob=await response.blob();
   if(!stillCurrent())return;
   if(blob.size>500000)throw Error('Unexpected report size.');
   const url=URL.createObjectURL(blob),link=node('a');
-  link.href=url;link.download=match[1];document.body.append(link);
+  link.href=url;link.download=filename;document.body.append(link);
   try{link.click()}finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}
   el('export-status').textContent='CSV prepared for download. Keep it private.';
  }catch(e){if(stillCurrent())el('export-status').textContent='Unable to prepare CSV. Try again.'}
@@ -71,6 +78,11 @@ function periodComparison(rows,asOf,days){
  const previousEnd=shiftDay(start,-1),previousStart=shiftDay(start,-days);
  return {start,current,previous:periodStats(rows,previousStart,previousEnd),previousStart,previousEnd}
 }
+function comparisonForMode(rows,asOf,days,mode){
+ const result=periodComparison(rows,asOf,days);
+ if(mode==='linked-demo')return {...result,previous:null,previousStart:null,previousEnd:null};
+ return result
+}
 function changeText(current,previous,decimals=0){
  if(current===null||previous===null)return 'Previous period: '+(previous===null?'no feedback':previous.toFixed(decimals));
  const delta=Number((current-previous).toFixed(decimals));
@@ -78,11 +90,11 @@ function changeText(current,previous,decimals=0){
 }
 function render(){
  if(!snapshot)return;
- const comparison=periodComparison(snapshot.rows,snapshot.as_of,Number(el('range').value));
+ const comparison=comparisonForMode(snapshot.rows,snapshot.as_of,Number(el('range').value),snapshot.mode);
  const {start:first,current,previous}=comparison,rows=current.rows,total=current.total,avg=current.average;
  const sum=(pred=()=>true)=>rows.reduce((n,r)=>n+(pred(r)?r.count:0),0);
- const periodLabel=previous?' · Compared with '+comparison.previousStart+' to '+comparison.previousEnd+' UTC':' · Previous period unavailable (90-day data window)';
- el('notice').textContent=(snapshot.mode==='fictional'?'Fictional demo':'Local synthetic database')+' · '+first+' to '+snapshot.as_of+' UTC'+periodLabel+' · Today may be partial';
+ const periodLabel=snapshot.mode==='linked-demo'?' · History begins at launch; previous-period comparison unavailable':previous?' · Compared with '+comparison.previousStart+' to '+comparison.previousEnd+' UTC':' · Previous period unavailable (90-day data window)';
+ el('notice').textContent=modeLabel(snapshot.mode)+' · '+first+' to '+snapshot.as_of+' UTC'+periodLabel+' · Today may be partial';
  el('metrics').replaceChildren(...[
   ['Feedback',total,current.total,previous?.total,0],
   ['Average rating',avg===null?'—':avg.toFixed(2)+' / 5',avg,previous?.average,2],

@@ -172,6 +172,7 @@ def live_rows(prop):
     return records
 
 REPORT_PATHS = {f"/api/report.csv?days={days}":days for days in (7,30,90)}
+REPORT_MODES = ("fictional", "synthetic-live", "linked-demo")
 SENTIMENTS = ("happy","neutral","unhappy")
 
 def valid_row(row, prop, end):
@@ -203,7 +204,7 @@ def report_csv(snapshot, days):
     end=dt.date.fromisoformat(snapshot["as_of"])
     start=end-dt.timedelta(days=days-1)
     prop,mode=snapshot["property_id"],snapshot["mode"]
-    if prop not in PROPERTIES or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}",prop) or mode not in ("fictional","synthetic-live"):
+    if prop not in PROPERTIES or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}",prop) or mode not in REPORT_MODES:
         raise ValueError("Invalid report identity")
     grouped={}
     for row in snapshot["rows"]:
@@ -236,6 +237,9 @@ class PortalServer(BoundedServer):
         super().__init__(address,PortalHandler,max_workers=4,**kwargs)
 
 class PortalHandler(LocalHandler):
+    def data_mode(self):
+        return "synthetic-live" if self.server.live else "fictional"
+
     def end_headers(self):
         cookie=getattr(self,"pending_cookie",None)
         if cookie:
@@ -293,7 +297,7 @@ class PortalHandler(LocalHandler):
         if not account:return
         username,prop=account
         if self.path=="/api/me":
-            self.send(200,{"username":username,"property_id":prop,"property_name":PROPERTIES[prop]["name"],"mode":"synthetic-live" if self.server.live else "fictional"})
+            self.send(200,{"username":username,"property_id":prop,"property_name":PROPERTIES[prop]["name"],"mode":self.data_mode()})
             return
         try:
             snapshot=summary(prop,self.server.live)
