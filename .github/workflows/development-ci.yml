@@ -15,6 +15,13 @@ jobs:
       - uses: actions/checkout@v4
       - run: python3 tests/validate_guestpulse.py
       - run: node tests/validate_offline.cjs
+      - name: Verify connected offline guest-to-staff preview
+        run: |
+          python3 pilot/demo.py --check
+          python3 -m unittest discover -s pilot -p 'test_demo.py' -v
+          python3 -m unittest discover -s dashboard -p 'test_portal.py' -v
+          node pilot/test_feedback.cjs
+          node dashboard/test_portal_comparison.cjs
       - run: python3 -m py_compile scripts/live_integration_test.py
       - run: bash -n scripts/import_workflows.sh && bash -n docker/postgres/init/01-init-dbs.sh
   stack-smoke:
@@ -30,6 +37,8 @@ jobs:
           from pathlib import Path
           s = Path('.env.example').read_text()
           s = re.sub(r'(?m)(^\w+=)REPLACE_WITH_[A-Z0-9_]+$', lambda m: m[1]+secrets.token_hex(32), s)
+          # Match the exact n8n release exercised by authenticated integration CI.
+          s = re.sub(r'(?m)^N8N_VERSION=.*$', 'N8N_VERSION=3.7.6', s)
           Path('.env').write_text(s)
           PY
       - name: Validate compose and start isolated stack
