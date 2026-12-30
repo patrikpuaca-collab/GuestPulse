@@ -167,13 +167,30 @@ def check(property_id):
         status,body,_=guest_get("/api/properties")
         expect(status==200 and json.loads(body)["mode"]=="linked-demo","guest demo mode")
         expect(guest_get("/feedback?"+urlencode({"property":property_id}))[0]==200,"guest form")
-        payload=dict(property_id=property_id,event_id=str(uuid.uuid4()),rating=2,
-                     feedback_text="Fictional feedback for test",language="en",guest_email="",
-                     review_invite_consent=False,contact_consent=False)
-        status,body,_=request(gp,"/api/feedback",payload)
-        expect(status==201 and json.loads(body)["status"]=="linked_demo","feedback ingestion")
-        status,body,_=request(gp,"/api/feedback",payload)
-        expect(status==200 and json.loads(body)["status"]=="linked_duplicate","duplicate suppression")
+        # Test all ratings and both independent consent switches through real HTTP.
+        # Every event is fictional; no upstream service is needed or called.
+        expected = Counter()
+        marker = "Fictional demo privacy marker"
+        email = "demo-check@example.invalid"
+        payload = None
+        for rating in range(1,6):
+            for invite in (False,True):
+                for contact in (False,True):
+                    event=dict(property_id=property_id,event_id=str(uuid.uuid4()),rating=rating,
+                               feedback_text=marker,language="en",guest_email=email if invite or contact else "",
+                               review_invite_consent=invite,contact_consent=contact)
+                    status,body,_=request(gp,"/api/feedback",event)
+                    expect(status==201 and json.loads(body)["status"]=="linked_demo",
+                           f"feedback ingestion: rating={rating}, invite={invite}, contact={contact}")
+                    sentiment="unhappy" if rating<=2 else "happy" if rating>=4 else "neutral"
+                    expected[(rating,sentiment,False,rating<=2,invite)]+=1
+                    if payload is None:
+                        payload=event
+        expect(payload is not None,"at least one test submission")
+        # A retry cannot change the rating or opt-in decision of the accepted event.
+        for retry in (payload,dict(payload,rating=5,review_invite_consent=True,guest_email=email)):
+            status,body,_=request(gp,"/api/feedback",retry)
+            expect(status==200 and json.loads(body)["status"]=="linked_duplicate","duplicate suppression")
         other=next(p for p in guest.PROPERTIES if p!=property_id)
         expect(request(gp,"/api/feedback",dict(payload,property_id=other))[0]==201,"second property ingestion")
         expect(request(gp,"/api/feedback",dict(payload,property_id="invalid"))[0]==400,"unknown property denial")
@@ -188,17 +205,31 @@ def check(property_id):
         snapshot=json.loads(body)
         expect(snapshot["mode"]=="fictional" and snapshot["property_id"]==property_id and
                all(row["property_id"]==property_id for row in snapshot["rows"]),"property scope")
-        expect(sum(row["count"] for row in snapshot["rows"])==1,"one scoped feedback event")
-        expect(snapshot["rows"][0]["rating"]==2 and snapshot["rows"][0]["escalated"],"rating-only triage")
-        status,body,headers=staff_get("/api/report.csv?days=7",cookie)
-        expect(status==200 and headers.get("Content-Type","").startswith("text/csv"),"CSV export")
-        rows=list(csv.DictReader(io.StringIO(body.decode())))
-        expect(len(rows)==7 and all(row["data_mode"]=="fictional" for row in rows),"CSV rows")
-        expect(sum(int(row["feedback_count"]) for row in rows)==1,"CSV reconciles with staff analytics")
+        actual=Counter()
+        for row in snapshot["rows"]:
+            expect(set(row)==portal.ROW_FIELDS,"aggregate fields only")
+            key=tuple(row[k] for k in ("rating","sentiment","urgent","escalated","eligible"))
+            actual[key]+=row["count"]
+        expect(actual==expected,"rating-independent invitation eligibility, rating-only triage and property scope")
+        private_markers=(marker.encode(),email.encode(),payload["event_id"].encode())
+        expect(all(value not in body for value in private_markers),"summary omits input identifiers and text")
+        for days in (7,30,90):
+            status,body,headers=staff_get(f"/api/report.csv?days={days}",cookie)
+            expect(status==200 and headers.get("Content-Type","").startswith("text/csv"),"CSV export")
+            expect(headers.get("Cache-Control")=="no-store","private report caching")
+            expect(all(value not in body for value in private_markers),"CSV omits input identifiers and text")
+            rows=list(csv.DictReader(io.StringIO(body.decode())))
+            expect(len(rows)==days and all(row["data_mode"]=="fictional" for row in rows),"CSV rows")
+            totals={field:sum(int(row[field]) for row in rows) for field in
+                    ("feedback_count","review_eligible","escalation_flags","urgent_flags","positive","neutral","negative",
+                     *(f"rating_{r}" for r in range(1,6)))}
+            expect(totals=={"feedback_count":20,"review_eligible":10,"escalation_flags":8,"urgent_flags":0,
+                            "positive":8,"neutral":4,"negative":8,**{f"rating_{r}":4 for r in range(1,6)}},
+                   f"{days}-day CSV reconciles all rating, triage and eligibility totals")
         expect(staff_get("/api/report.csv?days=7&property_id=invalid",cookie)[0]==404,"property override denial")
         expect(request(sp,"/api/logout",{},cookie)[0]==200,"staff logout")
         expect(staff_get("/api/summary",cookie)[0]==401,"session revocation")
-    print("DEMO CHECK PASSED: offline guest form, deduplicated feedback, scoped staff analytics, CSV and logout.")
+    print("DEMO CHECK PASSED: 20 rating/consent cases, duplicate suppression, property scope, private 7/30/90-day CSV and logout.")
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
