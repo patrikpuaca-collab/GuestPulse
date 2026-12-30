@@ -39,6 +39,26 @@ class AccountTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             portal.Accounts(portal.PROJECT/"accounts.sqlite3",create=True)
 
+    def test_existing_database_upgrades_without_changing_primary_access(self):
+        primary = "villa_adriatic_01"
+        secondary = "hotel_lavanda"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"accounts.sqlite3"
+            original = portal.Accounts(path, create=True)
+            original.create("fictional_staff", primary, PASSWORD)
+            with portal.closing(original.connect()) as db, db:
+                db.execute("DROP TABLE additional_property_access")
+            upgraded = portal.Accounts(path)
+            self.assertTrue(upgraded.verify("fictional_staff", PASSWORD))
+            self.assertEqual(upgraded.properties_for("fictional_staff"), (primary,))
+            with self.assertRaises(ValueError):
+                upgraded.update_property_access("unknown_user", secondary, grant=True)
+            with self.assertRaises(ValueError):
+                upgraded.update_property_access("fictional_staff", primary, grant=False)
+            for _ in range(2):
+                upgraded.update_property_access("fictional_staff", secondary, grant=True)
+            self.assertEqual(portal.Accounts(path).properties_for("fictional_staff"), (primary, secondary))
+
     def test_sessions_expire_and_revoke(self):
         now=[0.0]
         sessions=portal.Sessions(ttl=10,capacity=2,clock=lambda:now[0])
@@ -148,6 +168,38 @@ class PortalTests(unittest.TestCase):
                 self.assertEqual(self.req(path,cookie=cookie)[0],404)
             self.req("/api/logout",{},cookie=cookie)
             self.assertEqual(self.req("/api/report.csv?days=7",cookie=cookie)[0],401)
+
+    def test_additional_property_scope_and_revocation(self):
+        primary = "villa_adriatic_01"
+        secondary = "hotel_lavanda"
+        secondary_path = f"/api/properties/{secondary}"
+        cookie = self.sign_in()
+        self.assertEqual(self.req(secondary_path+"/summary")[0], 401)
+        with patch.object(portal, "summary") as source:
+            self.assertEqual(self.req(secondary_path+"/summary", cookie=cookie)[0], 404)
+            self.assertEqual(self.req(secondary_path+"/report.csv?days=7", cookie=cookie)[0], 404)
+            source.assert_not_called()
+        self.accounts.update_property_access("villa_staff", secondary, grant=True)
+        try:
+            me = json.loads(self.req("/api/me", cookie=cookie)[1])
+            self.assertEqual([p["id"] for p in me["properties"]], [primary, secondary])
+            for prop in (primary, secondary):
+                status, raw, _ = self.req(f"/api/properties/{prop}/summary", cookie=cookie)
+                self.assertEqual(status, 200)
+                snapshot = json.loads(raw)
+                self.assertEqual(snapshot["property_id"], prop)
+                self.assertTrue(snapshot["rows"])
+                self.assertTrue(all(row["property_id"] == prop for row in snapshot["rows"]))
+                status, _, headers = self.req(f"/api/properties/{prop}/report.csv?days=7", cookie=cookie)
+                self.assertEqual(status, 200)
+                self.assertIn(f"guestpulse-{prop}-fictional-", headers["Content-Disposition"])
+            self.assertEqual(self.req("/api/properties/marina_boutique/summary", cookie=cookie)[0], 404)
+            self.assertEqual(self.req(secondary_path+"/report.csv?days=7&days=30", cookie=cookie)[0], 404)
+        finally:
+            self.accounts.update_property_access("villa_staff", secondary, grant=False)
+        self.assertEqual(self.req(secondary_path+"/summary", cookie=cookie)[0], 404)
+        self.assertEqual(self.req(secondary_path+"/report.csv?days=7", cookie=cookie)[0], 404)
+        self.assertEqual(json.loads(self.req("/api/summary", cookie=cookie)[1])["property_id"], primary)
 
     def test_report_malformed_source_fails_closed(self):
         cookie=self.sign_in()

@@ -1,8 +1,8 @@
 # Sprint 11 — private local hotel staff portal
 
 **Synthetic preview only.** An operator provisions accounts for fictional
-properties; a signed-in user can see aggregate feedback for exactly one
-assigned property. No public sign-up, real hotel data, public hosting,
+properties. Staff can switch between assigned properties and view aggregate
+feedback for one property at a time. No public sign-up, real hotel data, public hosting,
 production tenant isolation claim or paid identity service.
 
 ## Start the portal on your PC
@@ -35,6 +35,25 @@ password reset UI: a local administrator can disable an account and provision
 a new one. Sign-in attempts are globally limited to twelve per minute; avoid
 using the local server as a public identity provider.
 
+## Assign an additional property
+
+The local operator can grant or revoke access to any additional fictional property.
+
+```powershell
+python dashboard/portal.py grant-property --username villa_staff --property hotel_lavanda
+python dashboard/portal.py revoke-property --username villa_staff --property hotel_lavanda
+```
+
+Reload the portal to update the property selector. Each summary and CSV request
+checks the account's current property assignments. Revoking an additional
+assignment blocks subsequent requests in existing sessions. Disable the account
+to remove all access, including its primary property. CSVs already downloaded
+remain on the user's device.
+
+Existing SQLite account databases gain a separate table for additional access
+on first open. Their original property remains the default. The account file's
+local OS permissions control who can administer assignments.
+
 ## Test real aggregate reads on a disposable stack
 
 After the existing synthetic-only Mailpit/n8n/PostgreSQL stack is verified:
@@ -43,8 +62,8 @@ After the existing synthetic-only Mailpit/n8n/PostgreSQL stack is verified:
 python dashboard/portal.py serve --live-test
 ```
 
-The portal applies the assigned property at the server, not from a browser
-parameter. SQL is fixed with an escaped psql variable, read-only transaction,
+The server checks a selected property against the account's assignments before
+querying PostgreSQL. SQL is fixed with an escaped psql variable, read-only transaction,
 10-second statement timeout and a property predicate. The 90-day result
 contains only aggregate fields; unexpected property IDs or fields fail closed.
 Properties without fixture data show an empty report. The browser never
@@ -109,6 +128,6 @@ python -m unittest discover -s dashboard -p 'test_portal.py'
 node --check dashboard/portal.js
 ```
 
-GitHub's disposable integration run adds two synthetic property accounts and
-checks their authenticated SQL-backed totals against PostgreSQL, as well as
-denial of unauthenticated and cross-property requests.
+The disposable integration workflow creates two synthetic property accounts,
+reconciles scoped totals with PostgreSQL and checks cross-property denial,
+grant and revocation without signing out.

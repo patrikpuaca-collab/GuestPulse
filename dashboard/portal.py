@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Private, local-only hotel staff portal; synthetic preview, not production auth."""
 import argparse
+from contextlib import closing
 import csv
 import io
 import datetime as dt
@@ -71,28 +72,31 @@ class Accounts:
             raise ValueError("Create an account first")
         if os.name == "posix" and self.path.stat().st_mode & 0o077:
             raise ValueError("Account file must be private (mode 0600)")
-        if create:
-            from contextlib import closing
-            with closing(self.connect()) as db, db:
+        with closing(self.connect()) as db, db:
+            if create:
                 db.execute("""CREATE TABLE IF NOT EXISTS accounts(
                     username TEXT PRIMARY KEY, property_id TEXT NOT NULL,
                     salt BLOB NOT NULL, verifier BLOB NOT NULL,
                     active INTEGER NOT NULL CHECK(active IN (0,1)))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS additional_property_access(
+                username TEXT NOT NULL REFERENCES accounts(username) ON DELETE CASCADE,
+                property_id TEXT NOT NULL,
+                PRIMARY KEY (username, property_id))""")
 
     def connect(self):
-        return sqlite3.connect(self.path, timeout=3)
+        db = sqlite3.connect(self.path, timeout=3)
+        db.execute("PRAGMA foreign_keys=ON")
+        return db
 
     def create(self, username, prop, password):
         if not isinstance(username,str) or not USERNAME.fullmatch(username) or prop not in PROPERTIES or not isinstance(password,str) or not 14 <= len(password) <= 128:
             raise ValueError("Use lowercase username (3–40 chars), known property, password 14–128 chars")
         salt = secrets.token_bytes(16)
         verifier = password_hash(password,salt)
-        from contextlib import closing
         with closing(self.connect()) as db, db:
             db.execute("INSERT INTO accounts VALUES (?,?,?,?,1)",(username,prop,salt,verifier))
 
     def lookup(self, username):
-        from contextlib import closing
         with closing(self.connect()) as db:
             return db.execute("SELECT property_id,salt,verifier,active FROM accounts WHERE username=?",(username,)).fetchone()
 
@@ -106,10 +110,38 @@ class Accounts:
         return bool(record and record[3] and valid and record[0] in PROPERTIES)
 
     def disable(self, username):
-        from contextlib import closing
         with closing(self.connect()) as db, db:
             if not db.execute("UPDATE accounts SET active=0 WHERE username=?",(username,)).rowcount:
                 raise ValueError("Account not found")
+
+    def update_property_access(self, username, prop, grant):
+        if prop not in PROPERTIES:
+            raise ValueError("Unknown property")
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            record = db.execute("SELECT property_id FROM accounts WHERE username=?", (username,)).fetchone()
+            if record is None:
+                raise ValueError("Account not found")
+            if record[0] == prop:
+                raise ValueError("The account's primary property is already assigned")
+            if grant:
+                db.execute("INSERT INTO additional_property_access VALUES (?,?) ON CONFLICT DO NOTHING",
+                           (username, prop))
+            else:
+                db.execute("DELETE FROM additional_property_access WHERE username=? AND property_id=?",
+                           (username, prop))
+
+    def properties_for(self, username):
+        with closing(self.connect()) as db:
+            rows = db.execute("""SELECT accounts.property_id, access.property_id
+                FROM accounts
+                LEFT JOIN additional_property_access AS access USING (username)
+                WHERE accounts.username=? AND accounts.active=1
+                ORDER BY access.property_id""", (username,)).fetchall()
+        if not rows or rows[0][0] not in PROPERTIES:
+            return ()
+        primary = rows[0][0]
+        return (primary, *(prop for _, prop in rows if prop in PROPERTIES and prop != primary))
 
 class Sessions:
     def __init__(self, ttl=1800, capacity=128, clock=time.monotonic):
@@ -172,6 +204,7 @@ def live_rows(prop):
     return records
 
 REPORT_PATHS = {f"/api/report.csv?days={days}":days for days in (7,30,90)}
+SCOPED_ANALYTICS = re.compile(r"/api/properties/([A-Za-z0-9_-]{1,64})(/summary|/report\.csv\?days=(?:7|30|90))")
 REPORT_MODES = ("fictional", "synthetic-live", "linked-demo")
 SENTIMENTS = ("happy","neutral","unhappy")
 
@@ -240,6 +273,9 @@ class PortalHandler(LocalHandler):
     def data_mode(self):
         return "synthetic-live" if self.server.live else "fictional"
 
+    def property_snapshot(self, prop):
+        return summary(prop, self.server.live)
+
     def end_headers(self):
         cookie=getattr(self,"pending_cookie",None)
         if cookie:
@@ -269,11 +305,11 @@ class PortalHandler(LocalHandler):
         username=self.server.sessions.get(token)
         if not username:
             return None
-        record=self.server.accounts.lookup(username)
-        if not record or not record[3] or record[0] not in PROPERTIES:
+        properties = self.server.accounts.properties_for(username)
+        if not properties:
             self.server.sessions.revoke(token)
             return None
-        return username,record[0]
+        return username, properties
 
     def require_account(self):
         try:
@@ -291,18 +327,25 @@ class PortalHandler(LocalHandler):
             file,kind=ASSETS[self.path]
             self.send(200,(ROOT/file).read_bytes(),kind)
             return
-        if self.path not in ("/api/me","/api/summary") and self.path not in REPORT_PATHS:
+        scoped = SCOPED_ANALYTICS.fullmatch(self.path)
+        route = "/api" + scoped[2] if scoped else self.path
+        if route not in ("/api/me","/api/summary") and route not in REPORT_PATHS:
             self.send(404,{"error":"Not found"});return
         account=self.require_account()
         if not account:return
-        username,prop=account
-        if self.path=="/api/me":
-            self.send(200,{"username":username,"property_id":prop,"property_name":PROPERTIES[prop]["name"],"mode":self.data_mode()})
+        username, properties = account
+        prop = scoped[1] if scoped else properties[0]
+        if prop not in properties:
+            self.send(404, {"error":"Property unavailable"})
+            return
+        if route=="/api/me":
+            self.send(200,{"username":username,"property_id":prop,"property_name":PROPERTIES[prop]["name"],
+                           "mode":self.data_mode(),"properties":[{"id":p,"name":PROPERTIES[p]["name"]} for p in properties]})
             return
         try:
-            snapshot=summary(prop,self.server.live)
-            if self.path in REPORT_PATHS:
-                body,filename=report_csv(snapshot,REPORT_PATHS[self.path])
+            snapshot=self.property_snapshot(prop)
+            if route in REPORT_PATHS:
+                body,filename=report_csv(snapshot,REPORT_PATHS[route])
                 self.pending_attachment=filename
                 self.send(200,body,"text/csv; charset=utf-8")
             else:
@@ -361,6 +404,10 @@ def main():
     commands=parser.add_subparsers(dest="command",required=True)
     create=commands.add_parser("create-account");create.add_argument("--username",required=True);create.add_argument("--property",required=True,choices=sorted(PROPERTIES))
     disable=commands.add_parser("disable-account");disable.add_argument("--username",required=True)
+    for action in ("grant-property", "revoke-property"):
+        access = commands.add_parser(action)
+        access.add_argument("--username", required=True)
+        access.add_argument("--property", required=True, choices=sorted(PROPERTIES))
     serve=commands.add_parser("serve");serve.add_argument("--port",type=int,default=8767);serve.add_argument("--live-test",action="store_true")
     args=parser.parse_args()
     try:
@@ -373,6 +420,9 @@ def main():
             print("Local hotel account created")
         elif args.command=="disable-account":
             accounts.disable(args.username);print("Account disabled")
+        elif args.command in ("grant-property", "revoke-property"):
+            accounts.update_property_access(args.username, args.property, grant=args.command=="grant-property")
+            print("Property access updated")
         else:
             if not 1<=args.port<=65535:raise ValueError("Invalid port")
             with PortalServer(("127.0.0.1",args.port),accounts,args.live_test) as http:

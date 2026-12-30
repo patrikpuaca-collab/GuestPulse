@@ -10,6 +10,12 @@ function reportFilename(header,user){
  return match&&user&&modeLabel(user.mode)&&match[1].startsWith('guestpulse-'+user.property_id+'-'+user.mode+'-')?match[1]:null
 }
 function updateExport(){el('export').disabled=!snapshot||!currentUser||exporting||el('refresh').disabled||el('logout').disabled}
+function clearAnalytics(){
+ snapshot=null;
+ for(const id of ['metrics','ratings','sentiment','daily'])el(id).replaceChildren();
+ updateExport();
+}
+function propertyPath(user,path){return '/api/properties/'+encodeURIComponent(user.property_id)+path}
 function showSignIn(message=''){generation++;snapshot=null;currentUser=null;el('dashboard').hidden=true;el('signin').hidden=false;el('boot').hidden=true;el('login-status').textContent=message;for(const id of ['metrics','ratings','sentiment','daily'])el(id).replaceChildren();el('property-name').textContent='';el('identity').textContent='';el('notice').textContent='';el('export-status').textContent='';el('refresh').disabled=false;updateExport()}
 async function api(path,body){
  const options={cache:'no-store',signal:AbortSignal.timeout(20000)};
@@ -18,9 +24,32 @@ async function api(path,body){
  if(!r.ok){const error=new Error(data.error||'Local service unavailable');error.status=r.status;throw error}return data
 }
 async function initialize(){
- try{const user=await api('/api/me');if(!modeLabel(user.mode))throw Error('Unknown analytics source');currentUser=user;el('signin').hidden=true;el('dashboard').hidden=false;el('boot').hidden=true;el('property-name').textContent=user.property_name;el('identity').textContent='Signed in as '+user.username;await refresh()}
+ try{
+  const user=await api('/api/me');
+  if(!modeLabel(user.mode))throw Error('Unknown analytics source');
+  currentUser=user;
+  const picker=el('property');
+  picker.replaceChildren(...user.properties.map(property=>{
+   const option=node('option',property.name);
+   option.value=property.id;
+   return option;
+  }));
+  picker.value=user.property_id;
+  picker.hidden=el('property-label').hidden=user.properties.length<2;
+  el('signin').hidden=true;el('dashboard').hidden=false;el('boot').hidden=true;
+  el('property-name').textContent=user.property_name;el('identity').textContent='Signed in as '+user.username;
+  await refresh();
+ }
  catch(e){showSignIn(e.status===401?'':e.message)}
 }
+el('property').addEventListener('change',()=>{
+ const chosen=currentUser?.properties.find(property=>property.id===el('property').value);
+ if(!chosen||chosen.id===currentUser.property_id)return;
+ currentUser={...currentUser,property_id:chosen.id,property_name:chosen.name};
+ el('property-name').textContent=chosen.name;
+ clearAnalytics();
+ refresh();
+});
 el('login').addEventListener('submit',async e=>{
  e.preventDefault();const button=el('login-button');button.disabled=true;el('login-status').textContent='Signing in…';
  try{await api('/api/login',{username:el('username').value,password:el('password').value});el('password').value='';await initialize()}
@@ -35,8 +64,8 @@ el('logout').addEventListener('click',async()=>{
 });
 async function refresh(){
  const ticket=++generation;el('refresh').disabled=true;el('export-status').textContent='';updateExport();el('notice').textContent='Loading private analytics…';
- try{const data=await api('/api/summary');if(ticket!==generation)return;if(!matchesScope(data,currentUser))throw Error('Unexpected analytics source or property');snapshot=data;render()}
- catch(e){if(ticket!==generation)return;if(e.status===401)showSignIn('Session expired. Sign in again.');else{snapshot=null;for(const id of ['metrics','ratings','sentiment','daily'])el(id).replaceChildren();el('notice').textContent=e.message}}
+ try{const data=await api(propertyPath(currentUser,'/summary'));if(ticket!==generation)return;if(!matchesScope(data,currentUser))throw Error('Unexpected analytics source or property');snapshot=data;render()}
+ catch(e){if(ticket!==generation)return;if(e.status===401)showSignIn('Session expired. Sign in again.');else{clearAnalytics();el('notice').textContent=e.status===404?'Property unavailable. Reload to update your property list.':e.message}}
  finally{if(ticket===generation){el('refresh').disabled=false;updateExport()}}
 }
 async function exportCSV(){
@@ -46,9 +75,10 @@ async function exportCSV(){
  const stillCurrent=()=>ticket===generation&&user===currentUser&&!el('logout').disabled;
  exporting=true;updateExport();el('export-status').textContent='Preparing aggregate CSV…';
  try{
-  const response=await fetch('/api/report.csv?days='+days,{cache:'no-store',signal:AbortSignal.timeout(20000)});
+  const response=await fetch(propertyPath(user,'/report.csv?days='+days),{cache:'no-store',signal:AbortSignal.timeout(20000)});
   if(!stillCurrent())return;
   if(response.status===401){showSignIn('Session expired. Sign in again.');return}
+  if(response.status===404){clearAnalytics();el('notice').textContent='Property unavailable. Reload to update your property list.';el('export-status').textContent='';return}
   if(!response.ok||!(response.headers.get('Content-Type')||'').startsWith('text/csv;'))throw Error('Report unavailable. Try again.');
   const filename=reportFilename(response.headers.get('Content-Disposition'),user);
   if(!filename)throw Error('Unexpected report response.');

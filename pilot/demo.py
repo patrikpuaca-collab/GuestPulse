@@ -79,25 +79,8 @@ class DemoPortalHandler(portal.PortalHandler):
     def data_mode(self):
         return "linked-demo"
 
-    def do_GET(self):
-        if self.path!="/api/summary" and self.path not in portal.REPORT_PATHS:
-            return super().do_GET()
-        if not self.local():
-            return
-        account=self.require_account()
-        if not account:
-            return
-        _,prop=account
-        try:
-            snapshot=self.server.store.snapshot(prop)
-            if self.path in portal.REPORT_PATHS:
-                body,filename=portal.report_csv(snapshot,portal.REPORT_PATHS[self.path])
-                self.pending_attachment=filename
-                self.send(200,body,"text/csv; charset=utf-8")
-            else:
-                self.send(200,snapshot)
-        except (ValueError,OSError):
-            self.send(503,{"error":"Property analytics unavailable"})
+    def property_snapshot(self, prop):
+        return self.server.store.snapshot(prop)
 
 class DemoPortalServer(guest.BoundedServer):
     def __init__(self,address,accounts,store):

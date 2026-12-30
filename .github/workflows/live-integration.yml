@@ -311,9 +311,23 @@ jobs:
                           assert request('/api/logout',{},cookie)[0]==200
                           assert request('/api/summary',cookie=cookie)[0]==401
                           print(f'PASS scoped private portal: {prop} has {expected} matching synthetic rows')
+                      code,_,cookie=request('/api/login',{'username':'villa_staff','password':passwords['villa_staff']})
+                      assert code==200
+                      cookie=cookie.split(';',1)[0]
+                      secondary='/api/properties/hotel_lavanda/summary'
+                      assert request(secondary,cookie=cookie)[0]==404
+                      accounts.update_property_access('villa_staff','hotel_lavanda',grant=True)
+                      code,data,_=request(secondary,cookie=cookie)
+                      assert code==200 and data['property_id']=='hotel_lavanda' and data['mode']=='synthetic-live'
+                      assert all(row['property_id']=='hotel_lavanda' and set(row)==portal.ROW_FIELDS for row in data['rows'])
+                      assert sum(row['count'] for row in data['rows'])==count('hotel_lavanda')
+                      assert request('/api/properties/marina_boutique/summary',cookie=cookie)[0]==404
+                      accounts.update_property_access('villa_staff','hotel_lavanda',grant=False)
+                      assert request(secondary,cookie=cookie)[0]==404
+                      assert request('/api/summary',cookie=cookie)[1]['property_id']=='villa_adriatic_01'
                   finally:
                       portal_http.shutdown();thread.join()
-          print('PASS two authenticated properties isolated, unauthenticated access denied, logout revoked')
+          print('PASS two authenticated properties isolated, additional access granted and revoked, unauthenticated access denied, logout revoked')
           PYPORTAL
 
       - name: Rehearse database backup and restore on synthetic data
