@@ -106,7 +106,12 @@ class RecoveryTests(unittest.TestCase):
         with patch.object(recovery, "run", side_effect=self.fake_run):
             archive = recovery.backup(self.directory)
             link = self.directory / "another.dump"
-            link.symlink_to(archive)
+            try:
+                link.symlink_to(archive)
+            except OSError as error:
+                if getattr(error, "winerror", None) == 1314:
+                    self.skipTest("Windows does not grant this process symlink creation")
+                raise
             with self.assertRaises(ValueError):
                 recovery.verify(link)
 
