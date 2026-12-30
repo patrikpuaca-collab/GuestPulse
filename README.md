@@ -1,9 +1,57 @@
-# GuestPulse v1.1 (Development Package)
+# GuestPulse — hospitality feedback and staff analytics
 
-GuestPulse is an n8n-based hospitality guest feedback ingestion, compliance-routing, and audit-logging template backed by PostgreSQL (atomic idempotency + append-only event/error tables) and optional Mailpit local SMTP testing.
+GuestPulse is a development-stage hospitality feedback toolkit: a multilingual guest form, n8n/PostgreSQL feedback ingestion and consent-aware routing, and local aggregate analytics for hotel staff.
 
-> **Status:** Development snapshot prepared for independent audit prior to merging into GitHub.
-> Do **not** deploy to production until all placeholders below are replaced, live integration tests pass in your local Docker/n8n environment, and audit notes in `TEST_RESULTS.md` are reviewed.
+**Current status: synthetic preview only.** No real hotel data, public deployment or production security/compliance certification. The development branch contains the connected offline preview and disposable integration tests. See [production readiness gates](pilot/DEPLOYMENT.md) before considering a real pilot.
+
+## Try it in two minutes (no Docker, no paid API)
+
+From the repository root, with Python 3.10+ and only the standard library:
+
+```bash
+python pilot/demo.py --check
+python pilot/demo.py --property villa_adriatic_01
+```
+
+Choose a temporary 14–128 character password when prompted. Open the two printed localhost URLs:
+
+1. Submit fictional feedback using the guest form (six interface languages).
+2. Sign in to the local staff portal as `demo_staff` with that password.
+3. Refresh the dashboard and export a property-scoped aggregate CSV.
+
+The interactive demo starts empty, counts each property/event ID once, and retains aggregate counts and hashed event IDs only in process memory (up to 1,000 unique events). It does not retain comments or email or send any messages. Triage is rating-only, not the live n8n keyword/urgent logic. Stop with Ctrl+C; restart clears the aggregate store. Both servers are loopback-only.
+
+## Development components
+
+| Component | What it provides |
+| --- | --- |
+| [Guest form and QR pilot](pilot/README.md) | Six-language form, opt-in choices, safe synthetic gateway and printable test QR |
+| [Local staff portal](dashboard/PORTAL.md) | Password-protected local accounts, property-scoped aggregates, CSV and session revocation |
+| [Hotel dashboard and review assistant](dashboard/README.md) | Fictional or local synthetic analytics, monthly reports and human-reviewed multilingual drafts |
+| [Production readiness](pilot/DEPLOYMENT.md) | Explicit constraints, security preflight and launch gates |
+| [Original audit and historical tests](TEST_RESULTS.md) | Packaging baseline and early regression evidence; see newer CI results below |
+
+## Verified development evidence (29–30 December 2026)
+
+Both GitHub Actions runs for commit [`25b5d303`](https://github.com/patrikpuaca-collab/GuestPulse/commit/25b5d3033abb837fe118af4f091ecf81884dc26b) completed successfully:
+
+- [Development checks](https://github.com/patrikpuaca-collab/GuestPulse/actions/runs/52613156937): offline workflow validators, shell/Python syntax, disposable Compose startup, database/endpoints and inactive workflow import.
+- [Authenticated integration](https://github.com/patrikpuaca-collab/GuestPulse/actions/runs/52613156628): authenticated synthetic webhook and database tests, Mailpit delivery counts and withheld manager identity, dashboard database checks, synthetic QR gateway, two staff property scopes, and synthetic database backup/restore rehearsal.
+
+The above checks are on a disposable synthetic stack, not a customer's hotel. They do not establish production readiness, live external Google Sheets/Ollama behavior, operational recovery objectives or a privacy certification. See the [security gates](pilot/DEPLOYMENT.md).
+
+## Local regression commands
+
+```bash
+python pilot/demo.py --check
+python -m unittest discover -s pilot -p 'test_*.py'
+python -m unittest discover -s dashboard -p 'test_*.py'
+node tests/validate_offline.cjs
+node pilot/test_feedback.cjs
+node dashboard/test_app.cjs
+```
+
+Node.js is required only for JavaScript checks. QR matrix checks may skip if optional ReportLab is unavailable. These are development tests, not a substitute for live synthetic integration, visual/mobile accessibility or security review.
 
 ---
 
@@ -14,14 +62,14 @@ GuestPulse is an n8n-based hospitality guest feedback ingestion, compliance-rout
 3. **Private Manager Escalation & GDPR Minimization:** Manager escalation runs independently for `unhappy` or `urgent_flag` feedback. Guest name and email are withheld in manager emails and Google Sheets logs unless `contact_consent === true` (`[WITHHELD]` / `[ANONYMOUS - NO CONTACT CONSENT]`). Error normalizers strip control chars and redact emails (`[EMAIL_REDACTED]`).
 4. **Atomic Race-Safe Idempotency:** PostgreSQL enforces `PRIMARY KEY (idempotency_key)` using `INSERT ... ON CONFLICT (idempotency_key) DO NOTHING RETURNING idempotency_key` inside a CTE, preventing duplicate side effects under concurrent webhook retry storms.
 5. **Least-Privilege Database Isolation:** Separate databases (`n8n` owned by `n8n_app`, `guestpulse` accessed by append-only `guestpulse_app` with `SELECT, INSERT` on tables and `USAGE, SELECT` on `guestpulse.errors_error_id_seq`; `PUBLIC` revoked).
-6. **Optional AI Enrichment (explicit identity fields omitted):** `guestpulse_ollama_enrichment_optional.json` sends only `feedback_text` and `language` (no guest name/email) to a local Ollama endpoint, falling back gracefully without touching compliance routing.
+6. **Optional AI Enrichment:** `guestpulse_ollama_enrichment_optional.json` omits explicit identity fields, but free text may still contain personal information. Use only synthetic text until privacy controls and local Ollama behavior are reviewed. The separate dashboard's optional draft assistant uses rating, language and fixed topics rather than raw comments.
 
 ---
 
 ## Directory Structure
 
 ```text
-GuestPulse_v1.1_Development/
+GuestPulse/ (selected backend paths; see component links above)
 ├── .env.example                                  # Environment variable placeholders only
 ├── .gitignore                                    # Excludes secrets, .env, local data, dumps, logs, zips
 ├── CHANGELOG.md                                  # Exact v1.0 -> v1.1 diff-verified changelog
@@ -69,7 +117,7 @@ GuestPulse_v1.1_Development/
 
 ### 1. Configure `.env`
 
-From the root of `GuestPulse_v1.1_Development/`:
+From the repository root:
 
 ```bash
 cp .env.example .env
@@ -96,7 +144,7 @@ Services bind strictly to `127.0.0.1`:
 - **Mailpit Web UI:** `http://localhost:8025` (SMTP sink on `mailpit:1025` inside Docker, `127.0.0.1:1025` on host)
 - **PostgreSQL 17:** `127.0.0.1:5432` (wait until healthcheck is `healthy`)
 
-> **Important DB Initialization Note:** `docker/postgres/init/01-init-dbs.sh` runs **only on first initialization** of an empty `postgres_data` volume. If you previously created the volume with broken env vars or changed passwords, recreate it with `docker compose down -v && docker compose up -d` (warning: destroys local DB data) or apply the SQL scripts manually.
+> **Important DB Initialization Note:** `docker/postgres/init/01-init-dbs.sh` runs **only on first initialization** of an empty `postgres_data` volume. If you previously created the volume with different configuration, investigate it and use an explicitly disposable synthetic stack or a reviewed migration. Never delete existing volumes as routine troubleshooting.
 
 ### 3. Windows Docker / WSL 2 Troubleshooting
 
@@ -161,7 +209,7 @@ python3 scripts/live_integration_test.py   --url http://localhost:5678/webhook/g
 ./scripts/local_test_curl.sh   "http://localhost:5678/webhook/guestpulse-feedback"   "$GUESTPULSE_WEBHOOK_TOKEN"
 ```
 
-> **Note on Re-Runs:** Fixtures `01`–`04`, `06`, `11`, `13`–`18`, `20`, and `22` use fixed `event_id`s or fixed timestamps, so re-running them against a non-empty `guestpulse.events` table will return `200 duplicate_suppressed` instead of `201 processed`. Truncate `guestpulse.events` (as Postgres superuser) or reset the local volume before re-running the sequential suite. The 10x race burst uses a fresh `evt_race_<unix_timestamp>` each run.
+> **Note on Re-Runs:** Fixtures `01`–`04`, `06`, `11`, `13`–`18`, `20`, and `22` use fixed `event_id`s or fixed timestamps, so re-running them against a non-empty `guestpulse.events` table will return `200 duplicate_suppressed` instead of `201 processed`. Use a fresh, isolated disposable synthetic stack for a clean sequential suite; do not truncate existing data. The 10x race burst uses a fresh `evt_race_<unix_timestamp>` each run.
 
 ---
 
@@ -213,4 +261,4 @@ Run `node tests/validate_offline.cjs` from the repository root (Node.js required
 This executes the validator against all 21 individual fixtures, checks duplicate-key equality and consent routing, and parses the workflow code. It does not validate the PostgreSQL race, n8n runtime, mail delivery, Google Sheets or Ollama.
 Free-text feedback can contain personal details even when explicit name/email fields are withheld. Do not send real guest text to the optional AI workflow before reviewing data minimization and redaction. Its draft output needs human review. Keep all workflows inactive until credentials and a local mail sink are configured.
 
-The development CI workflow is configured to run offline checks and a disposable Docker stack/import smoke test. It is not a full integration test: authenticated webhooks, SQL deduplication under concurrency, Mailpit delivery, Google Sheets and Ollama require separate verification.
+Development CI and the separate authenticated synthetic integration workflow exercise the scopes listed in the verified evidence section above. External Google Sheets, optional Ollama inference and production security remain outside those results.
