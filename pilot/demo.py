@@ -60,7 +60,7 @@ class DemoStore:
                   for (p,d,r,s,u,e,i),n in self.counts.items()
                   if p==prop and first<=d<=end.isoformat()]
         return {"property_id":prop,"property_name":portal.PROPERTIES[prop]["name"],
-                "mode":"fictional","as_of":end.isoformat(),"rows":rows}
+                "mode":"linked-demo","as_of":end.isoformat(),"rows":rows}
 
 class DemoHandler(guest.Handler):
     # Even if the normal gateway has an environment token, this handler never forwards.
@@ -76,6 +76,9 @@ class DemoHandler(guest.Handler):
 
 class DemoPortalHandler(portal.PortalHandler):
     """Reuse the portal's authentication and assets; change only the analytics source."""
+    def data_mode(self):
+        return "linked-demo"
+
     def do_GET(self):
         if self.path!="/api/summary" and self.path not in portal.REPORT_PATHS:
             return super().do_GET()
@@ -200,10 +203,12 @@ def check(property_id):
         status,_,headers=request(sp,"/api/login",{"username":"demo_staff","password":password})
         expect(status==200 and "Set-Cookie" in headers,"staff sign-in")
         cookie=headers["Set-Cookie"].split(";",1)[0]
+        status,body,_=staff_get("/api/me",cookie)
+        expect(status==200 and json.loads(body)["mode"]=="linked-demo","linked analytics source on sign-in")
         status,body,_=staff_get("/api/summary",cookie)
         expect(status==200,"staff analytics")
         snapshot=json.loads(body)
-        expect(snapshot["mode"]=="fictional" and snapshot["property_id"]==property_id and
+        expect(snapshot["mode"]=="linked-demo" and snapshot["property_id"]==property_id and
                all(row["property_id"]==property_id for row in snapshot["rows"]),"property scope")
         actual=Counter()
         for row in snapshot["rows"]:
@@ -217,9 +222,10 @@ def check(property_id):
             status,body,headers=staff_get(f"/api/report.csv?days={days}",cookie)
             expect(status==200 and headers.get("Content-Type","").startswith("text/csv"),"CSV export")
             expect(headers.get("Cache-Control")=="no-store","private report caching")
+            expect(headers.get("Content-Disposition","").startswith(f'attachment; filename="guestpulse-{property_id}-linked-demo-'),"linked report filename")
             expect(all(value not in body for value in private_markers),"CSV omits input identifiers and text")
             rows=list(csv.DictReader(io.StringIO(body.decode())))
-            expect(len(rows)==days and all(row["data_mode"]=="fictional" for row in rows),"CSV rows")
+            expect(len(rows)==days and all(row["data_mode"]=="linked-demo" for row in rows),"CSV rows")
             totals={field:sum(int(row[field]) for row in rows) for field in
                     ("feedback_count","review_eligible","escalation_flags","urgent_flags","positive","neutral","negative",
                      *(f"rating_{r}" for r in range(1,6)))}

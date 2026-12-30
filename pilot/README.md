@@ -12,16 +12,19 @@ python pilot/demo.py --check
 python pilot/demo.py --property villa_adriatic_01
 ```
 
-The check uses temporary loopback ports and exercises fictional guest feedback,
-duplicate suppression, staff authentication, property scope, CSV export and session
-revocation. The interactive command prompts privately for a temporary password
+The check uses temporary loopback ports and exercises 20 rating/consent combinations,
+duplicate suppression, staff authentication, property scope, private 7/30/90-day CSV
+exports and session revocation. The interactive command prompts privately for a temporary password
 and starts both the guest form and staff portal in one terminal. Open the two printed
 localhost links; sign in as `demo_staff` with that password. Choose any fictional
 property listed in `properties.json`; use `--guest-port` and `--staff-port` if needed.
 
 Submit a fictional rating on the guest form, then click Refresh in the staff
 portal. The dashboard starts empty and counts accepted feedback for the selected
-property only. CSV exports use the same aggregate data. The preview retains
+property only. The dashboard identifies the connected offline source, explains that
+history resets at restart, and suppresses misleading previous-period comparisons.
+CSV exports use the same aggregate data and carry the distinct `linked-demo` mode
+in both their filenames and rows. The preview retains
 only property/date/rating counts, rating-derived sentiment and escalation,
 review eligibility and hashed event IDs in process memory; comment and email
 are not retained. Repeated property/event IDs are counted once. Review
