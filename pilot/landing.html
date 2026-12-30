@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GuestPulse | Guest feedback for independent stays</title>
+  <link rel="stylesheet" href="/landing.css">
+</head>
+<body>
+  <main>
+    <header>
+      <a href="/" class="brand"><span>gp.</span> GuestPulse</a>
+      <a href="{{staff_url}}">Staff sign-in</a>
+    </header>
+    <section class="hero">
+      <div>
+        <p class="property">{{property_name}} · Local product demo</p>
+        <h1>See what guests are telling you.</h1>
+        <p class="intro">Collect multilingual feedback for your property and give staff one place to see ratings, trends and feedback flagged for follow-up.</p>
+        <div class="actions">
+          <a class="button" href="{{guest_url}}">Try the guest form</a>
+          <a class="button secondary" href="{{staff_url}}">Open the staff portal</a>
+        </div>
+      </div>
+      <section class="walkthrough" aria-labelledby="try-title">
+        <h2 id="try-title">See a submission from both sides</h2>
+        <ol>
+          <li><strong>Leave fictional feedback.</strong> Pick a language and rating, then submit the form.</li>
+          <li><strong>Sign in as staff.</strong> Use <code>demo_staff</code> and the temporary password from the launcher.</li>
+          <li><strong>Refresh and export.</strong> See the rating appear and download an aggregate CSV.</li>
+        </ol>
+      </section>
+    </section>
+    <footer>Use fictional feedback. The demo keeps aggregate results until it stops and sends no email.</footer>
+  </main>
+</body>
+</html>

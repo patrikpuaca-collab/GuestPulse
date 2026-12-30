@@ -7,6 +7,7 @@ from collections import Counter
 import datetime as dt
 import hashlib
 import getpass
+from html import escape
 import http.client
 import io
 import json
@@ -67,6 +68,25 @@ class DemoHandler(guest.Handler):
     token = None
     demo_mode = "linked-demo"
 
+    def do_GET(self):
+        if self.path not in ("/", "/landing.css"):
+            return super().do_GET()
+        if not self.local():
+            return
+        if self.path == "/landing.css":
+            self.send(200, (guest.ROOT/"landing.css").read_bytes(), "text/css; charset=utf-8")
+            return
+        prop = self.server.property_id
+        links = {
+            "property_name": guest.PROPERTIES[prop]["name"],
+            "guest_url": "/feedback?" + urlencode({"property": prop}),
+            "staff_url": f"http://127.0.0.1:{self.server.staff_port}/",
+        }
+        page = (guest.ROOT/"landing.html").read_text(encoding="utf-8")
+        for field, value in links.items():
+            page = page.replace("{{" + field + "}}", escape(value, quote=True))
+        self.send(200, page.encode("utf-8"), "text/html; charset=utf-8")
+
     def demo_feedback(self,event):
         status=self.server.store.accept(event)
         if status=="full":
@@ -111,12 +131,13 @@ def preview(property_id, password, guest_port=0, staff_port=0):
         accounts = portal.Accounts(Path(directory)/"staff.sqlite3", create=True)
         accounts.create("demo_staff", property_id, password)
         with ExitStack() as stack:
-            # Close the first server if the second cannot bind.
             store=DemoStore()
+            sp=stack.enter_context(running(DemoPortalServer(("127.0.0.1", staff_port),accounts,store)))
             guest_server=guest.BoundedServer(("127.0.0.1", guest_port),DemoHandler)
             guest_server.store=store
+            guest_server.property_id=property_id
+            guest_server.staff_port=sp
             gp=stack.enter_context(running(guest_server))
-            sp=stack.enter_context(running(DemoPortalServer(("127.0.0.1", staff_port),accounts,store)))
             yield gp, sp
 
 def request(port, path, body=None, cookie=None):
@@ -152,6 +173,10 @@ def check(property_id):
         def staff_get(path,cookie=None): return request(sp,path,cookie=cookie)
         status,body,_=guest_get("/api/properties")
         expect(status==200 and json.loads(body)["mode"]=="linked-demo","guest demo mode")
+        status,body,_=guest_get("/")
+        expect(status==200 and f'href="http://127.0.0.1:{sp}/"'.encode() in body and
+               f'href="/feedback?property={property_id}"'.encode() in body and
+               b"{{" not in body and guest_get("/landing.css")[0]==200,"local landing page and configured links")
         expect(guest_get("/feedback?"+urlencode({"property":property_id}))[0]==200,"guest form")
         # Test all ratings and both independent consent switches through real HTTP.
         # Every event is fictional; no upstream service is needed or called.
@@ -239,6 +264,7 @@ def main():
             password=getpass.getpass("Choose a temporary demo password (14–128 characters): ")
         with preview(args.property,password,args.guest_port,args.staff_port) as (gp,sp):
             del password
+            print(f"Product demo: http://127.0.0.1:{gp}/")
             print(f"Guest form:   http://127.0.0.1:{gp}/feedback?"+urlencode({"property":args.property}))
             print(f"Staff portal: http://127.0.0.1:{sp}/")
             print("Username: demo_staff (use the password you just chose)")

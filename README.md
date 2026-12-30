@@ -13,7 +13,8 @@ python pilot/demo.py --check
 python pilot/demo.py --property villa_adriatic_01
 ```
 
-Choose a temporary 14–128 character password when prompted. Open the two printed localhost URLs:
+Choose a temporary 14–128 character password when prompted. Open the printed
+**Product demo** URL for the local landing page and the two walkthrough links:
 
 1. Submit fictional feedback using the guest form (six interface languages).
 2. Sign in to the local staff portal as `demo_staff` with that password.
@@ -29,6 +30,7 @@ The interactive demo starts empty, counts each property/event ID once, and retai
 | [Local staff portal](dashboard/PORTAL.md) | Password-protected local accounts, property-scoped aggregates, CSV and session revocation |
 | [Hotel dashboard and review assistant](dashboard/README.md) | Fictional or local synthetic analytics, monthly reports and human-reviewed multilingual drafts |
 | [Production readiness](pilot/DEPLOYMENT.md) | Explicit constraints, security preflight and launch gates |
+| [Development backlog](BACKLOG.md) | Audit findings, prioritized pilot work and acceptance checks |
 | [Original audit and historical tests](TEST_RESULTS.md) | Packaging baseline and early regression evidence; see newer CI results below |
 
 ## Verified development evidence (29–30 December 2026)

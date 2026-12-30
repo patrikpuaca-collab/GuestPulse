@@ -15,8 +15,9 @@ python pilot/demo.py --property villa_adriatic_01
 The check uses temporary loopback ports and exercises 20 rating/consent combinations,
 duplicate suppression, staff authentication, property scope, private 7/30/90-day CSV
 exports and session revocation. The interactive command prompts privately for a temporary password
-and starts both the guest form and staff portal in one terminal. Open the two printed
-localhost links; sign in as `demo_staff` with that password. Choose any fictional
+and starts both the guest form and staff portal in one terminal. Open the printed
+product demo URL for the landing page and walkthrough, or use the printed direct
+links. Sign in as `demo_staff` with that password. Choose any fictional
 property listed in `properties.json`; use `--guest-port` and `--staff-port` if needed.
 
 Submit a fictional rating on the guest form, then click Refresh in the staff
