@@ -60,6 +60,12 @@ def staff(port, prop, cookie):
     return json.loads(body)["assignable_staff"]
 
 
+def inbox_role(port, prop, cookie):
+    status, body, _ = request(port, inbox_path(prop), cookie=cookie)
+    assert status == 200
+    return json.loads(body)["follow_up_role"]
+
+
 def history(port, prop, item_id, cookie, before=None):
     query = f"?before={before}" if before is not None else ""
     status, body, headers = request(port, inbox_path(prop) + "/" + item_id + "/history" + query, cookie=cookie)
@@ -204,6 +210,33 @@ def check():
             saved = entries(port, PRIMARY, villa)[own_id]
             assert (saved["assigned_to"], saved["revision"]) == ("villa_staff", 4)
             assert history(port, PRIMARY, own_id, villa) == status_history
+            assert inbox_role(port, PRIMARY, villa) == "editor"
+
+            # A role change takes effect in the same authenticated session.
+            accounts.set_property_role("villa_staff", PRIMARY, "viewer")
+            assert inbox_role(port, PRIMARY, villa) == "viewer"
+            assert staff(port, PRIMARY, villa) == []
+            assert entries(port, PRIMARY, villa)[own_id] == saved
+            assert history(port, PRIMARY, own_id, villa) == status_history
+            assert request(port, item, {"status": "open", "revision": 4}, villa)[0] == 403
+            assert request(port, assignment, {"assignee": None, "revision": 4}, villa)[0] == 403
+            assert entries(port, PRIMARY, villa)[own_id] == saved
+
+            accounts.update_property_access("villa_staff", SECONDARY, grant=True, role="editor")
+            assert inbox_role(port, SECONDARY, villa) == "editor"
+            assert request(port, inbox_path(SECONDARY) + "/" + foreign_id,
+                           {"status": "in_progress", "revision": 0}, villa)[0] == 200
+            accounts.update_property_access("villa_staff", SECONDARY, grant=False)
+            assert request(port, inbox_path(SECONDARY), cookie=villa)[0] == 404
+            accounts.set_property_role("villa_staff", PRIMARY, "editor")
+
+            # Viewers cannot be chosen as owners even if they can open the inbox.
+            accounts.update_property_access("lavanda_staff", PRIMARY, grant=True, role="viewer")
+            assert inbox_role(port, PRIMARY, lavanda) == "viewer"
+            assert history(port, PRIMARY, own_id, lavanda) == status_history
+            assert staff(port, PRIMARY, villa) == ["villa_staff"]
+            assert request(port, assignment, {"assignee": "lavanda_staff", "revision": 4}, villa)[0] == 400
+            accounts.update_property_access("lavanda_staff", PRIMARY, grant=False)
 
         restart_postgres()
         with running(portal.PortalServer(("127.0.0.1", 0), portal.Accounts(account_path), live=True)) as port:
@@ -220,7 +253,7 @@ def check():
             assert history(port, PRIMARY, own_id, villa, before=5) == status_history
 
     print("PASS PostgreSQL inbox: database and HTTP property isolation, concurrent edits, eligible staff "
-          "assignment, revocation, and persistent assignment and status history after restart.")
+          "assignment, property-specific viewer/editor permissions, revocation, and persistence after restart.")
 
 
 if __name__ == "__main__":

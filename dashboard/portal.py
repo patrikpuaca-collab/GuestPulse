@@ -30,6 +30,7 @@ from dashboard.postgres_inbox import PostgresInbox
 PROPERTIES = json.loads((PROJECT/"pilot"/"properties.json").read_text(encoding="utf-8"))
 DEFAULT_ACCOUNTS = Path.home()/".guestpulse"/"portal"/"accounts.sqlite3"
 USERNAME = re.compile(r"[a-z0-9][a-z0-9_.-]{2,39}")
+INBOX_ROLES = ("editor", "viewer")
 COOKIE = "gp_portal_session"
 ASSETS = {"/":("portal.html","text/html; charset=utf-8"),
           "/portal.html":("portal.html","text/html; charset=utf-8"),
@@ -75,6 +76,7 @@ class Accounts:
         if os.name == "posix" and self.path.stat().st_mode & 0o077:
             raise ValueError("Account file must be private (mode 0600)")
         with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
             if create:
                 db.execute("""CREATE TABLE IF NOT EXISTS accounts(
                     username TEXT PRIMARY KEY, property_id TEXT NOT NULL,
@@ -84,19 +86,25 @@ class Accounts:
                 username TEXT NOT NULL REFERENCES accounts(username) ON DELETE CASCADE,
                 property_id TEXT NOT NULL,
                 PRIMARY KEY (username, property_id))""")
+            for table in ("accounts", "additional_property_access"):
+                columns = {column[1] for column in db.execute(f"PRAGMA table_info({table})")}
+                if "inbox_role" not in columns:
+                    db.execute(f"""ALTER TABLE {table} ADD COLUMN inbox_role TEXT NOT NULL DEFAULT 'editor'
+                        CHECK (inbox_role IN ('editor', 'viewer'))""")
 
     def connect(self):
         db = sqlite3.connect(self.path, timeout=3)
         db.execute("PRAGMA foreign_keys=ON")
         return db
 
-    def create(self, username, prop, password):
-        if not isinstance(username,str) or not USERNAME.fullmatch(username) or prop not in PROPERTIES or not isinstance(password,str) or not 14 <= len(password) <= 128:
+    def create(self, username, prop, password, role="editor"):
+        if not isinstance(username,str) or not USERNAME.fullmatch(username) or prop not in PROPERTIES or not isinstance(password,str) or not 14 <= len(password) <= 128 or role not in INBOX_ROLES:
             raise ValueError("Use lowercase username (3–40 chars), known property, password 14–128 chars")
         salt = secrets.token_bytes(16)
         verifier = password_hash(password,salt)
         with closing(self.connect()) as db, db:
-            db.execute("INSERT INTO accounts VALUES (?,?,?,?,1)",(username,prop,salt,verifier))
+            db.execute("""INSERT INTO accounts (username, property_id, salt, verifier, active, inbox_role)
+                VALUES (?, ?, ?, ?, 1, ?)""", (username, prop, salt, verifier, role))
 
     def lookup(self, username):
         with closing(self.connect()) as db:
@@ -116,9 +124,9 @@ class Accounts:
             if not db.execute("UPDATE accounts SET active=0 WHERE username=?",(username,)).rowcount:
                 raise ValueError("Account not found")
 
-    def update_property_access(self, username, prop, grant):
-        if prop not in PROPERTIES:
-            raise ValueError("Unknown property")
+    def update_property_access(self, username, prop, grant, role=None):
+        if prop not in PROPERTIES or (role is not None and (not grant or role not in INBOX_ROLES)):
+            raise ValueError("Unknown property or role")
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             record = db.execute("SELECT property_id FROM accounts WHERE username=?", (username,)).fetchone()
@@ -127,11 +135,25 @@ class Accounts:
             if record[0] == prop:
                 raise ValueError("The account's primary property is already assigned")
             if grant:
-                db.execute("INSERT INTO additional_property_access VALUES (?,?) ON CONFLICT DO NOTHING",
-                           (username, prop))
+                db.execute("""INSERT INTO additional_property_access (username, property_id, inbox_role)
+                    VALUES (?, ?, COALESCE(?, 'editor')) ON CONFLICT (username, property_id)
+                    DO UPDATE SET inbox_role=? WHERE ? IS NOT NULL""", (username, prop, role, role, role))
             else:
                 db.execute("DELETE FROM additional_property_access WHERE username=? AND property_id=?",
                            (username, prop))
+
+    def set_property_role(self, username, prop, role):
+        if prop not in PROPERTIES or role not in INBOX_ROLES:
+            raise ValueError("Unknown property or role")
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            updated = db.execute("UPDATE accounts SET inbox_role=? WHERE username=? AND property_id=?",
+                                 (role, username, prop)).rowcount
+            if not updated:
+                updated = db.execute("""UPDATE additional_property_access SET inbox_role=?
+                    WHERE username=? AND property_id=?""", (role, username, prop)).rowcount
+            if not updated:
+                raise ValueError("Staff member is not assigned to this property")
 
     def properties_for(self, username):
         with closing(self.connect()) as db:
@@ -147,22 +169,24 @@ class Accounts:
 
     @staticmethod
     def active_property_staff(db, prop):
-        rows = db.execute("""SELECT accounts.username, accounts.property_id FROM accounts
-            WHERE accounts.active=1 AND (accounts.property_id=? OR EXISTS (
-                SELECT 1 FROM additional_property_access AS access
-                WHERE access.username=accounts.username AND access.property_id=?
-            )) ORDER BY accounts.username""", (prop, prop))
-        return [username for username, primary in rows if primary in PROPERTIES]
+        rows = db.execute("""SELECT accounts.username, accounts.property_id,
+                CASE WHEN accounts.property_id=? THEN accounts.inbox_role ELSE access.inbox_role END
+            FROM accounts LEFT JOIN additional_property_access AS access
+              ON access.username=accounts.username AND access.property_id=?
+            WHERE accounts.active=1 AND (accounts.property_id=? OR access.username IS NOT NULL)
+            ORDER BY accounts.username""", (prop, prop, prop))
+        return {username: role for username, primary, role in rows if primary in PROPERTIES}
 
     def staff_for(self, prop):
         with closing(self.connect()) as db:
             return self.active_property_staff(db, prop)
 
     @contextmanager
-    def assignment_staff(self, prop):
-        # Serialize grant changes with assignment validation and its PostgreSQL write.
+    def inbox_write_staff(self, prop):
+        # Keep the authorization snapshot open through the write. Readers can
+        # check permissions concurrently while operators update grants separately.
         with closing(self.connect()) as db, db:
-            db.execute("BEGIN IMMEDIATE")
+            db.execute("BEGIN")
             yield self.active_property_staff(db, prop)
 
 class Sessions:
@@ -369,9 +393,15 @@ class PortalHandler(LocalHandler):
                     self.send(200, {"property_id": prop, "id": item_id, **result})
                 return
             if data is None:
-                listing = {"property_id": prop, "rows": inbox.entries(prop)}
+                staff = self.server.accounts.staff_for(prop)
+                role = staff.get(username)
+                if role is None:
+                    self.send(404, {"error": "Property unavailable"})
+                    return
+                listing = {"property_id": prop, "rows": inbox.entries(prop), "follow_up_role": role}
                 if inbox.storage_mode == "postgres":
-                    listing["assignable_staff"] = self.server.accounts.staff_for(prop)
+                    listing["assignable_staff"] = [name for name, permission in staff.items()
+                                                   if role == permission == "editor"]
                 self.send(200, listing)
                 return
             result = self.write_inbox(inbox, prop, item_id, operation, data, username)
@@ -382,6 +412,8 @@ class PortalHandler(LocalHandler):
             self.send(400, {"error": "Choose a valid status or active staff member for this property."})
         elif result == "unavailable":
             self.send(404, {"error": "Property unavailable"})
+        elif result == "forbidden":
+            self.send(403, {"error": "This property grants read-only inbox access."})
         elif result == "missing":
             self.send(404, {"error": "Feedback unavailable"})
         elif result == "conflict":
@@ -390,22 +422,23 @@ class PortalHandler(LocalHandler):
             self.send(200, {"status": "saved"})
 
     def write_inbox(self, inbox, prop, item_id, operation, data, username):
-        revision = data.get("revision")
-        if type(revision) is not int or not 0 <= revision <= MAX_REVISION:
-            return "invalid"
-        if operation != "assignment":
-            if set(data) != {"status", "revision"} or data["status"] not in STATUSES:
-                return "invalid"
-            return inbox.update_status(prop, item_id, revision, data["status"], username)
-        if set(data) != {"assignee", "revision"}:
-            return "invalid"
-        assignee = data["assignee"]
-        if assignee is not None and (not isinstance(assignee, str) or not USERNAME.fullmatch(assignee)):
-            return "invalid"
-        with self.server.accounts.assignment_staff(prop) as eligible:
-            if username not in eligible:
+        with self.server.accounts.inbox_write_staff(prop) as staff:
+            role = staff.get(username)
+            if role is None:
                 return "unavailable"
-            if assignee is not None and assignee not in eligible:
+            if role != "editor":
+                return "forbidden"
+            revision = data.get("revision")
+            if type(revision) is not int or not 0 <= revision <= MAX_REVISION:
+                return "invalid"
+            if operation != "assignment":
+                if set(data) != {"status", "revision"} or data["status"] not in STATUSES:
+                    return "invalid"
+                return inbox.update_status(prop, item_id, revision, data["status"], username)
+            if set(data) != {"assignee", "revision"}:
+                return "invalid"
+            assignee = data["assignee"]
+            if assignee is not None and (not isinstance(assignee, str) or staff.get(assignee) != "editor"):
                 return "invalid"
             return inbox.assign(prop, item_id, revision, assignee, username)
 
@@ -508,11 +541,14 @@ def main():
     parser.add_argument("--accounts",type=Path,default=DEFAULT_ACCOUNTS)
     commands=parser.add_subparsers(dest="command",required=True)
     create=commands.add_parser("create-account");create.add_argument("--username",required=True);create.add_argument("--property",required=True,choices=sorted(PROPERTIES))
+    create.add_argument("--role", choices=INBOX_ROLES, default="editor")
     disable=commands.add_parser("disable-account");disable.add_argument("--username",required=True)
-    for action in ("grant-property", "revoke-property"):
+    for action in ("grant-property", "revoke-property", "set-property-role"):
         access = commands.add_parser(action)
         access.add_argument("--username", required=True)
         access.add_argument("--property", required=True, choices=sorted(PROPERTIES))
+        if action != "revoke-property":
+            access.add_argument("--role", choices=INBOX_ROLES, required=action == "set-property-role")
     serve=commands.add_parser("serve");serve.add_argument("--port",type=int,default=8767);serve.add_argument("--live-test",action="store_true")
     args=parser.parse_args()
     try:
@@ -521,13 +557,17 @@ def main():
             password=getpass.getpass("Local account password: ")
             if password!=getpass.getpass("Repeat password: "):
                 raise ValueError("Passwords differ")
-            accounts.create(args.username,args.property,password)
+            accounts.create(args.username,args.property,password,args.role)
             print("Local hotel account created")
         elif args.command=="disable-account":
             accounts.disable(args.username);print("Account disabled")
         elif args.command in ("grant-property", "revoke-property"):
-            accounts.update_property_access(args.username, args.property, grant=args.command=="grant-property")
+            accounts.update_property_access(args.username, args.property, grant=args.command=="grant-property",
+                                            role=getattr(args, "role", None))
             print("Property access updated")
+        elif args.command=="set-property-role":
+            accounts.set_property_role(args.username, args.property, args.role)
+            print("Property inbox role updated")
         else:
             if not 1<=args.port<=65535:raise ValueError("Invalid port")
             with PortalServer(("127.0.0.1",args.port),accounts,args.live_test) as http:

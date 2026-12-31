@@ -54,6 +54,27 @@ Existing SQLite account databases gain a separate table for additional access
 on first open. Their original property remains the default. The account file's
 local OS permissions control who can administer assignments.
 
+## Choose who can edit each property's inbox
+
+| Inbox role | Permissions at the assigned property |
+| --- | --- |
+| Editor | Read feedback and history, change status, assign feedback to an editor |
+| Viewer | Read feedback and history |
+
+Both roles keep access to that property's analytics and aggregate CSV. The
+operator sets roles per property using the local account database. Existing
+primary and additional property access retains the editor role during the SQLite
+upgrade. New accounts and additional grants default to editor. Repeating a grant
+without `--role` keeps the member's current role.
+
+```powershell
+python dashboard/portal.py set-property-role --username villa_staff --property villa_adriatic_01 --role viewer
+python dashboard/portal.py grant-property --username villa_staff --property hotel_lavanda --role editor
+```
+
+Role changes take effect on subsequent requests in current sessions.
+The inbox shows current permissions after refresh.
+
 ## Test real aggregate reads on a disposable stack
 
 After the existing synthetic-only Mailpit/n8n/PostgreSQL stack is verified:
@@ -77,10 +98,10 @@ for that property with reserved `@example.invalid` addresses. It reads stored
 classification flags and keeps the status, revision, last editor and edit time.
 Existing synthetic events appear as open until changed. CSV remains aggregate-only.
 
-Choose an active staff member from **Assigned staff** and select **Save assignment**.
+Choose an active property editor from **Assigned staff** and select **Save assignment**.
 Choose **Unassigned** to clear it. Staff from another property appear only if the
-operator grants them access to this one. Revoking or disabling an account removes
-it from the assignment list immediately. A prior assignment stays visible until
+operator grants them editor access to this one. Revoking access, switching to viewer,
+or disabling an account removes it from the assignment list. A prior assignment stays visible until
 staff reassign or clear it.
 
 Open an entry's **Status history** to see changes newest first, with the old and
@@ -103,7 +124,9 @@ The portal checks staff property grants before choosing a fixed PostgreSQL
 login. Each login can execute the inbox functions for its own fictional
 property. The functions restrict the exposed columns and use the database
 session's login to select the property. The logins have no direct table grants.
-The portal validates the assignee against the local account directory.
+The portal validates both the editor and assignee against the local account directory.
+PostgreSQL logins enforce property scope. The portal enforces the staff member's
+viewer or editor role before making a database write.
 PostgreSQL records each actual status transition in the same transaction as the update.
 The disposable container's local socket and Docker access are trusted operator
 interfaces. Keep its default TCP password authentication and loopback binding.
@@ -174,4 +197,4 @@ grant and revocation without signing out. It also checks direct database
 privileges, races two status edits against one revision, and restarts the
 disposable PostgreSQL container and portal before reading the saved status,
 assignment and history. It verifies disabled staff, cross-property assignment
-and history denial, and grant revocation inside an existing session.
+and history denial, and viewer/editor changes and revocation inside an existing session.

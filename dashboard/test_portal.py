@@ -16,6 +16,35 @@ from dashboard import postgres_inbox
 PASSWORD="synthetic-test-password-2026"
 
 class AccountTests(unittest.TestCase):
+    def test_inbox_roles_upgrade_and_remain_property_specific(self):
+        primary, secondary = "villa_adriatic_01", "hotel_lavanda"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"accounts.sqlite3"
+            path.touch(mode=0o600)
+            with portal.closing(sqlite3.connect(path)) as db, db:
+                db.executescript("""CREATE TABLE accounts(
+                    username TEXT PRIMARY KEY, property_id TEXT NOT NULL, salt BLOB NOT NULL,
+                    verifier BLOB NOT NULL, active INTEGER NOT NULL);
+                    CREATE TABLE additional_property_access(
+                    username TEXT NOT NULL REFERENCES accounts(username), property_id TEXT NOT NULL,
+                    PRIMARY KEY (username, property_id));""")
+                db.execute("INSERT INTO accounts VALUES (?, ?, ?, ?, 1)",
+                           ("legacy_staff", primary, b"x", b"y"))
+                db.execute("INSERT INTO additional_property_access VALUES (?, ?)", ("legacy_staff", secondary))
+            accounts = portal.Accounts(path)
+            self.assertEqual(accounts.staff_for(primary), {"legacy_staff": "editor"})
+            self.assertEqual(accounts.staff_for(secondary), {"legacy_staff": "editor"})
+            accounts.set_property_role("legacy_staff", primary, "viewer")
+            self.assertEqual(accounts.staff_for(primary), {"legacy_staff": "viewer"})
+            self.assertEqual(accounts.staff_for(secondary), {"legacy_staff": "editor"})
+            accounts.update_property_access("legacy_staff", secondary, grant=True, role="viewer")
+            accounts.update_property_access("legacy_staff", secondary, grant=True)
+            self.assertEqual(portal.Accounts(path).staff_for(secondary), {"legacy_staff": "viewer"})
+            accounts.update_property_access("legacy_staff", secondary, grant=False)
+            self.assertEqual(accounts.staff_for(secondary), {})
+            with self.assertRaises(ValueError):
+                accounts.set_property_role("legacy_staff", secondary, "editor")
+
     def test_postgres_inbox_uses_fixed_property_login_and_scoped_response(self):
         inbox = postgres_inbox.PostgresInbox()
         prop = "hotel_lavanda"
