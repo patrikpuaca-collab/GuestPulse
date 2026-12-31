@@ -6,7 +6,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS events_property_inbox_id
     ON guestpulse.events (property_id, inbox_id);
 CREATE INDEX IF NOT EXISTS events_synthetic_inbox_recent
     ON guestpulse.events (property_id, received_at DESC, inbox_id DESC)
-    WHERE ends_with(lower(guest_email), '@example.invalid');
+    WHERE lower(guest_email) LIKE '%@example.invalid';
 
 CREATE TABLE IF NOT EXISTS guestpulse.feedback_follow_up (
     property_id text NOT NULL,
@@ -70,7 +70,7 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog,
         FROM guestpulse.events AS e
         LEFT JOIN guestpulse.feedback_follow_up AS f USING (property_id, inbox_id)
         WHERE e.property_id = guestpulse.inbox_property()
-          AND ends_with(lower(e.guest_email), '@example.invalid')
+          AND lower(e.guest_email) LIKE '%@example.invalid'
         ORDER BY e.received_at DESC, e.inbox_id DESC
         LIMIT 100
     ) AS filtered
@@ -90,7 +90,7 @@ BEGIN
     END IF;
     IF NOT EXISTS (
         SELECT FROM guestpulse.events
-        WHERE property_id = scope AND inbox_id = item AND ends_with(lower(guest_email), '@example.invalid')
+        WHERE property_id = scope AND inbox_id = item AND lower(guest_email) LIKE '%@example.invalid'
     ) THEN
         RETURN 'missing';
     END IF;

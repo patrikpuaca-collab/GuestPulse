@@ -49,7 +49,10 @@ jobs:
       - name: Start clean local-only test stack
         run: |
           docker compose config --quiet
-          docker compose up -d --wait --wait-timeout 240 postgres mailpit n8n
+          if ! docker compose up -d --wait --wait-timeout 240 postgres mailpit n8n; then
+            docker compose logs --no-color postgres | grep -E 'psql:/opt/guestpulse-sql/.*(ERROR|FATAL):' || true
+            exit 1
+          fi
           docker compose exec -T n8n n8n --version
       - name: Configure disposable local workflow and credentials
         run: |
