@@ -15,7 +15,7 @@ gate, not a production deployment template or security/compliance certification.
 | Request smuggling / oversized input | Single Content-Length and Content-Type, reject transfer/content encodings, exact body length, UTF-8 strict JSON, duplicate keys and deep nesting rejected | Python HTTP parser is not an Internet-facing production proxy |
 | Local resource exhaustion | 60 feedback attempts per rolling 60 seconds, 8 active workers, backlog 16, 5-second socket inactivity timeout, Retry-After on overload | Global local budget, not per-tenant/IP; no total request deadline; restart resets budget |
 | Credential exposure / SSRF | Fixed loopback upstream, proxy and redirects disabled, token server-side only, bounded response size | Operator must verify actual n8n credential and SMTP configuration |
-| Duplicate submission | Browser retains event ID on uncertain outcome; n8n atomic insert deduplicates | No durable replay result or transactional delivery/outbox |
+| Duplicate submission | Browser retains event ID on uncertain outcome. PostgreSQL deduplicates events and queues synthetic complaints transactionally. | No durable replay result. Review invitation delivery remains separate from the outbox. |
 | Real guest identity exposure | Only synthetic email domain, no email required without consent, no raw request access logs | Free text can still contain identity; execution payload saving is disabled in Compose and exports; historical copies and other stores remain; no real data allowed |
 
 ## Run the local configuration preflight

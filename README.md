@@ -35,6 +35,7 @@ See the [inbox walkthrough](pilot/README.md#keep-the-inbox-across-restarts).
 | [Hotel dashboard and review assistant](dashboard/README.md) | Fictional or local synthetic analytics, monthly reports and human-reviewed multilingual drafts |
 | [Production readiness](pilot/DEPLOYMENT.md) | Explicit constraints, security preflight and launch gates |
 | [Development backlog](BACKLOG.md) | Audit findings, prioritized pilot work and acceptance checks |
+| [Synthetic complaint worker](scripts/COMPLAINT_OUTBOX.md) | PostgreSQL outbox, Mailpit delivery, retries and recovery |
 | [Original audit and historical tests](TEST_RESULTS.md) | Packaging baseline and early regression evidence; see newer CI results below |
 
 ## Verified development evidence (29–30 December 2026)
@@ -69,7 +70,7 @@ Node.js is required only for JavaScript checks. QR matrix checks may skip if opt
 
 1. **Strict Anti-Gating:** Public review invite eligibility (`eligible_for_public_review`) depends **only** on payload validity and `review_invite_consent === true`. Rating, sentiment, and keywords are never used to suppress or filter public review invitations.
 2. **Neutral Multilingual Review Invitations:** One neutral invitation template per supported language (`en`, `hr`, `de`, `it`, `es`, `ja`) is sent identically for ratings 1 through 5.
-3. **Private Manager Escalation & GDPR Minimization:** Manager escalation runs independently for `unhappy` or `urgent_flag` feedback. Guest name and email are withheld in manager emails and Google Sheets logs unless `contact_consent === true` (`[WITHHELD]` / `[ANONYMOUS - NO CONTACT CONSENT]`). Error normalizers strip control chars and redact emails (`[EMAIL_REDACTED]`).
+3. **Private complaint routing:** The synthetic outbox queues `unhappy` or `urgent_flag` feedback independently of review consent. Manager alerts omit guest names, email, and comments. Google Sheets logs redact guest names and email unless `contact_consent === true`. Error normalizers redact emails.
 4. **Atomic Race-Safe Idempotency:** PostgreSQL enforces `PRIMARY KEY (idempotency_key)` using `INSERT ... ON CONFLICT (idempotency_key) DO NOTHING RETURNING idempotency_key` inside a CTE, preventing duplicate side effects under concurrent webhook retry storms.
 5. **Least-Privilege Database Isolation:** Separate databases (`n8n` owned by `n8n_app`, `guestpulse` accessed by append-only `guestpulse_app` with `SELECT, INSERT` on tables and `USAGE, SELECT` on `guestpulse.errors_error_id_seq`; `PUBLIC` revoked).
 6. **Optional AI Enrichment:** `guestpulse_ollama_enrichment_optional.json` omits explicit identity fields, but free text may still contain personal information. Use only synthetic text until privacy controls and local Ollama behavior are reviewed. The separate dashboard's optional draft assistant uses rating, language and fixed topics rather than raw comments.
@@ -95,7 +96,7 @@ GuestPulse/ (selected backend paths; see component links above)
 │   ├── schema_guestpulse.sql                     # Core schema: guestpulse.events & guestpulse.errors + constraints
 │   └── 002_optional_ai_enrichment.sql            # Additive optional table: guestpulse.ai_enrichment
 ├── workflows/
-│   ├── guestpulse_main.json                      # Main webhook ingestion & anti-gating router (21 nodes)
+│   ├── guestpulse_main.json                      # Webhook ingestion and rating-independent review invites
 │   ├── guestpulse_error_handler.json             # Global error trigger handler (4 nodes)
 │   └── guestpulse_ollama_enrichment_optional.json# Optional local Ollama triage/draft workflow (5 nodes)
 ├── scripts/
@@ -192,7 +193,7 @@ Open `http://localhost:5678` and complete these items before activating/publishi
    - **SMTP** (`GuestPulse SMTP`): Host = `mailpit`, Port = `1025`, SSL/TLS = off (for safe local testing).
    - **Google Sheets OAuth2** (`GuestPulse Google Sheets OAuth2`): Attach your OAuth2 credential **or** disable the Google Sheets nodes while running local Postgres+Mailpit-only tests.
 2. **Replace In-Workflow Placeholders:**
-   - **`guestpulse_main.json` -> `Validate & Normalize Payload` Code node:** Replace `DEFAULT_REVIEW_URL`, `DEFAULT_MANAGER_EMAIL`, and `DEFAULT_FROM_EMAIL` (`REPLACE_WITH_YOUR_GOOGLE_REVIEW_LINK`, `REPLACE_WITH_YOUR_DOMAIN.example`). Note: `N8N_BLOCK_ENV_ACCESS_IN_NODE=true` is enabled in Docker Compose, so Code nodes do not read `.env`.
+   - **`guestpulse_main.json` -> `Validate & Normalize Payload` Code node:** Replace `DEFAULT_REVIEW_URL` and `DEFAULT_FROM_EMAIL` (`REPLACE_WITH_YOUR_GOOGLE_REVIEW_LINK`, `REPLACE_WITH_YOUR_DOMAIN.example`). Note: `N8N_BLOCK_ENV_ACCESS_IN_NODE=true` is enabled in Docker Compose, so Code nodes do not read `.env`.
    - **`guestpulse_main.json` & `guestpulse_error_handler.json` -> Google Sheets nodes:** Replace `REPLACE_WITH_GOOGLE_SHEET_ID` with your Spreadsheet ID containing tabs `Feedback_Log` and `Error_Log` (or disable those nodes for local testing).
    - **`guestpulse_error_handler.json` -> `Notify Operator (SMTP)`:** Replace `feedback@REPLACE_WITH_YOUR_DOMAIN.example` and `manager@REPLACE_WITH_YOUR_DOMAIN.example`.
    - **`guestpulse_main.json` -> Settings -> Error Workflow:** Replace `REPLACE_WITH_GUESTPULSE_ERROR_HANDLER_WORKFLOW_ID` by selecting `GuestPulse v1.1 - Global Error Handler` in the UI.
@@ -206,6 +207,9 @@ Open `http://localhost:5678` and complete these items before activating/publishi
 ## Running Live Integration Tests
 
 Once the stack is healthy and `GuestPulse Main` is published/active:
+
+Start `python scripts/complaint_worker.py --synthetic` to deliver test complaints
+to Mailpit. See the [outbox guide](scripts/COMPLAINT_OUTBOX.md) for existing volumes.
 
 ### Option A: Python Suite (Recommended — checks HTTP codes, JSON fields, race burst, Mailpit, and PostgreSQL)
 
@@ -252,7 +256,7 @@ docker exec guestpulse-ollama ollama pull qwen3:8b
 5. New event -> `Prepare Event Actions` fans out to:
    - `Append Feedback Log (Sheets)` (error -> `Build Runtime Error Record`)
    - `Consent Allows Review Invite?` -> `Send Rating-Independent Review Invite` (error -> `Build Runtime Error Record`)
-   - `Route Sentiment & Escalation` -> `Send Private Manager Escalation` (error -> `Build Runtime Error Record`)
+   - A PostgreSQL trigger queues eligible synthetic complaints during event insertion. The separate worker delivers them to Mailpit.
    - `Respond 201 Processed`
 6. `Build Runtime Error Record` -> `Log Runtime Error (Postgres)` -> `Log Runtime Error (Sheets)`.
 
