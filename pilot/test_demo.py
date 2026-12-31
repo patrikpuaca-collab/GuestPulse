@@ -4,6 +4,9 @@ import contextlib
 import io
 from pathlib import Path
 import socket
+import shutil
+import ssl
+import subprocess
 import tempfile
 import unittest
 import uuid
@@ -12,6 +15,55 @@ from unittest.mock import patch
 import demo
 
 class DemoTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("openssl"), "OpenSSL is needed for an ephemeral test certificate")
+    def test_https_preview_keeps_guest_origin_and_staff_cookie_secure(self):
+        password = "fictional-password-123"
+        property_id = "villa_adriatic_01"
+        with tempfile.TemporaryDirectory() as directory:
+            cert, key = Path(directory)/"cert.pem", Path(directory)/"key.pem"
+            config = Path(directory)/"openssl.cnf"
+            config.write_text("[req]\nprompt=no\ndistinguished_name=dn\nx509_extensions=local\n"
+                              "[dn]\nCN=localhost\n[local]\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n",
+                              encoding="ascii")
+            subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                            "-config", str(config),
+                            "-out", str(cert), "-keyout", str(key)], check=True, capture_output=True, timeout=20)
+            server_tls = demo.portal.staff_tls_context(cert, key)
+            client_tls = ssl.create_default_context(cafile=str(cert))
+            with demo.preview(property_id, password, tls_context=server_tls) as (guest, staff):
+                result, body, _ = demo.request(guest, "/", client_tls=client_tls)
+                self.assertEqual(result, 200)
+                self.assertIn(f"https://127.0.0.1:{staff}/".encode(), body)
+                self.assertEqual(demo.request(guest, "/staff.webmanifest", client_tls=client_tls)[0], 404)
+                payload = dict(property_id=property_id, event_id=str(uuid.uuid4()), rating=2, language="en",
+                               feedback_text="Fictional noise", guest_email="", review_invite_consent=False,
+                               contact_consent=False)
+                self.assertEqual(demo.request(guest, "/api/feedback", payload, client_tls=client_tls)[0], 201)
+                other = "hotel_lavanda"
+                foreign = dict(payload, property_id=other, rating=5)
+                self.assertEqual(demo.request(guest, "/api/feedback", foreign, client_tls=client_tls)[0], 201)
+                login = {"username": "demo_staff", "password": password}
+                status, _, _ = demo.request(staff, "/api/login", login, origin=f"http://127.0.0.1:{staff}",
+                                            client_tls=client_tls)
+                self.assertEqual(status, 403)
+                status, _, headers = demo.request(staff, "/api/login", login, client_tls=client_tls)
+                self.assertEqual(status, 200)
+                cookie = headers["Set-Cookie"]
+                self.assertTrue(cookie.startswith("__Host-gp_portal_session="))
+                for flag in ("Secure", "HttpOnly", "SameSite=Strict", "Path=/"):
+                    self.assertIn(flag, cookie.split("; "))
+                cookie = cookie.split(";", 1)[0]
+                inbox = f"/api/properties/{property_id}/inbox"
+                code, raw, _ = demo.request(staff, inbox, cookie=cookie, client_tls=client_tls)
+                self.assertEqual(code, 200)
+                self.assertEqual([row["rating"] for row in demo.json.loads(raw)["rows"]], [2])
+                self.assertEqual(demo.request(staff, f"/api/properties/{other}/inbox", cookie=cookie,
+                                              client_tls=client_tls)[0], 404)
+                code, _, headers = demo.request(staff, "/api/logout", {}, cookie, client_tls=client_tls)
+                self.assertEqual(code, 200)
+                self.assertIn("Secure", headers["Set-Cookie"].split("; "))
+                self.assertEqual(demo.request(staff, inbox, cookie=cookie, client_tls=client_tls)[0], 401)
+
     def test_all_properties_offline(self):
         for prop in demo.guest.PROPERTIES:
             with self.subTest(property=prop), patch.object(demo.guest,"forward") as forward:

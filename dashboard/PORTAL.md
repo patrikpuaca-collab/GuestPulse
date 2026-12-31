@@ -19,6 +19,8 @@ The account command prompts privately for a password and confirmation.
 Choose a unique password of at least 14 characters (128 max); don't put
 passwords in command arguments, screenshots or GitHub. Open
 http://127.0.0.1:8767 and sign in. The default mode uses fictional analytics.
+The [staff app guide](../pilot/STAFF_APP_PILOT.md) covers installation and
+optional loopback HTTPS using `--tls-cert` and `--tls-key`.
 Sign out when finished. To disable a local account:
 
 ```powershell
@@ -169,8 +171,9 @@ Synthetic data only; **do not use with real guest information**.
   comparison. Unknown valid-format usernames still exercise the hash.
 - Random session tokens are stored as hashes in process memory, rotate on
   sign-in, expire after 30 minutes and are revoked on logout. The HttpOnly,
-  SameSite=Strict cookie is local HTTP only; it is **not Secure** because this
-  preview has no HTTPS. Cookies do not isolate TCP ports. Other apps on the
+  SameSite=Strict cookie uses a separate host-scoped Secure name when local
+  HTTPS is enabled. The loopback HTTP preview uses its original cookie name.
+  Cookies do not isolate TCP ports. Other apps on the
   same localhost hostname, OS access and local administrator access are
   outside this prototype's trust boundary.
 - Local Host/Origin checks, forwarded-header rejection, no-store responses,
@@ -179,7 +182,7 @@ Synthetic data only; **do not use with real guest information**.
   PostgreSQL inbox also scopes each function call to the database login.
   Production identity lifecycle, broader database isolation,
   MFA, recovery, audit logging, session management across workers, encrypted
-  backups, TLS, distributed rate limits and authorization review remain
+  backups, production TLS ingress, distributed rate limits and authorization review remain
   required before real deployment. Small aggregates can still identify people.
 - Actual live testing uses synthetic fixtures. No hotel/customer account
   or data is provisioned automatically. Do not expose this service.

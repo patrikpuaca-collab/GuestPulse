@@ -1,7 +1,10 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>GuestPulse — Staff portal</title><link rel="stylesheet" href="/portal.css"><script defer src="/portal.js"></script></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>GuestPulse — Staff portal</title>
+<meta name="theme-color" content="#145b4c"><link rel="manifest" href="/staff.webmanifest"><link rel="apple-touch-icon" href="/staff-180.png">
+<link rel="icon" type="image/png" href="/staff-192.png"><link rel="stylesheet" href="/portal.css">
+<script defer src="/staff-install.js"></script><script defer src="/portal.js"></script></head>
 <body><main>
-<header><a class="brand" href="/"><span>gp.</span> GuestPulse</a><span class="local">Local staff preview</span></header>
+<header><a class="brand" href="/"><span>gp.</span> GuestPulse</a><div class="header-tools"><span class="local">Local staff preview</span><button class="outline" type="button" id="install-staff" hidden>Install staff app</button></div></header>
 <section class="signin panel" id="signin" hidden><div class="eyebrow">HOTEL WORKSPACE</div><h1>Welcome back</h1><p>Sign in to view your property's feedback.</p>
 <form id="login"><label for="username">Username</label><input id="username" name="username" autocomplete="username" required maxlength="40"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required maxlength="128"><button type="submit" id="login-button">Sign in</button></form>
 <p id="login-status" role="status"></p><small>Accounts are created locally by the operator. No public registration.</small></section>

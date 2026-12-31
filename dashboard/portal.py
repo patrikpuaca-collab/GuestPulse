@@ -13,6 +13,7 @@ import os
 import re
 import secrets
 import sqlite3
+import ssl
 import subprocess
 import sys
 import threading
@@ -32,10 +33,17 @@ DEFAULT_ACCOUNTS = Path.home()/".guestpulse"/"portal"/"accounts.sqlite3"
 USERNAME = re.compile(r"[a-z0-9][a-z0-9_.-]{2,39}")
 INBOX_ROLES = ("editor", "viewer")
 COOKIE = "gp_portal_session"
+SECURE_COOKIE = "__Host-gp_portal_session"
 ASSETS = {"/":("portal.html","text/html; charset=utf-8"),
           "/portal.html":("portal.html","text/html; charset=utf-8"),
           "/portal.css":("portal.css","text/css; charset=utf-8"),
-          "/portal.js":("portal.js","application/javascript; charset=utf-8")}
+          "/portal.js":("portal.js","application/javascript; charset=utf-8"),
+          "/staff-install.js":("staff-install.js","application/javascript; charset=utf-8"),
+          "/staff-sw.js":("staff-sw.js","application/javascript; charset=utf-8"),
+          "/staff.webmanifest":("staff.webmanifest","application/manifest+json"),
+          "/staff-180.png":("staff-180.png","image/png"),
+          "/staff-192.png":("staff-192.png","image/png"),
+          "/staff-512.png":("staff-512.png","image/png")}
 SQL = """
 BEGIN TRANSACTION READ ONLY;
 SET LOCAL statement_timeout = '10s';
@@ -57,6 +65,20 @@ ROW_FIELDS = {"day","property_id","rating","sentiment","urgent","escalated","eli
 
 def password_hash(password, salt):
     return hashlib.scrypt(password.encode("utf-8"), salt=salt, n=32768, r=8, p=1, maxmem=64*1024*1024, dklen=32)
+
+
+def staff_tls_context(cert, key):
+    if cert is None and key is None:
+        return None
+    if cert is None or key is None:
+        raise ValueError("Provide both a TLS certificate and private key")
+    key = Path(key).expanduser().resolve()
+    if key.is_relative_to(PROJECT) or (os.name == "posix" and key.stat().st_mode & 0o077):
+        raise ValueError("Use a private TLS key outside the repository")
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.load_cert_chain(Path(cert).expanduser(), key)
+    return context
 
 class Accounts:
     def __init__(self, path, create=False):
@@ -350,6 +372,14 @@ class PortalServer(BoundedServer):
         super().__init__(address,PortalHandler,max_workers=4,**kwargs)
 
 class PortalHandler(LocalHandler):
+    def session_cookie_name(self):
+        return SECURE_COOKIE if self.server.tls_context is not None else COOKIE
+
+    def set_session_cookie(self, token, max_age):
+        secure = "; Secure" if self.server.tls_context is not None else ""
+        self.pending_cookie = (f"{self.session_cookie_name()}={token}; Path=/; HttpOnly; "
+                               f"SameSite=Strict; Max-Age={max_age}{secure}")
+
     def data_mode(self):
         return "synthetic-live" if self.server.live else "fictional"
 
@@ -372,11 +402,12 @@ class PortalHandler(LocalHandler):
         if len(values)!=1 or len(values[0])>2048:
             return None
         # Reject ambiguous duplicates instead of allowing a parser to pick one.
-        if sum(part.strip().split("=",1)[0]==COOKIE for part in values[0].split(";"))!=1:
+        name = self.session_cookie_name()
+        if sum(part.strip().split("=",1)[0]==name for part in values[0].split(";"))!=1:
             return None
         try:
             cookies=SimpleCookie();cookies.load(values[0])
-            return cookies[COOKIE].value if COOKIE in cookies else None
+            return cookies[name].value if name in cookies else None
         except CookieError:
             return None
 
@@ -573,7 +604,8 @@ class PortalHandler(LocalHandler):
             inbox_route = None
         if self.path not in ("/api/login","/api/logout") and inbox_route is None and delivery is None:
             self.send(404,{"error":"Not found"});return
-        if self.headers.get_all("Origin",[])!=["http://"+self.headers["Host"]]:
+        scheme = "https" if self.server.tls_context is not None else "http"
+        if self.headers.get_all("Origin",[])!=[scheme+"://"+self.headers["Host"]]:
             self.send(403,{"error":"Same-origin POST only"});return
         if self.path=="/api/login":
             retry=self.server.login_budget.acquire()
@@ -593,7 +625,7 @@ class PortalHandler(LocalHandler):
             if data:
                 self.send(400,{"error":"Invalid request"});return
             self.server.sessions.revoke(self.token_from_cookie())
-            self.pending_cookie=f"{COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"
+            self.set_session_cookie("", 0)
             self.send(200,{"status":"signed_out"});return
         if set(data)!={"username","password"}:
             self.send(400,{"error":"Invalid request"});return
@@ -605,8 +637,7 @@ class PortalHandler(LocalHandler):
             token=self.server.sessions.create(username)
         except (sqlite3.Error,OSError,ValueError,OverflowError):
             self.send(503,{"error":"Sign-in unavailable"});return
-        # Local HTTP only: Secure cookie and TLS are production launch blockers.
-        self.pending_cookie=f"{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=1800"
+        self.set_session_cookie(token, 1800)
         self.send(200,{"status":"signed_in"})
 
 def main():
@@ -627,6 +658,8 @@ def main():
         access.add_argument("--username", required=True)
         access.add_argument("--property", required=True, choices=sorted(PROPERTIES))
     serve=commands.add_parser("serve");serve.add_argument("--port",type=int,default=8767);serve.add_argument("--live-test",action="store_true")
+    serve.add_argument("--tls-cert", type=Path)
+    serve.add_argument("--tls-key", type=Path)
     args=parser.parse_args()
     try:
         accounts=Accounts(args.accounts,create=args.command=="create-account")
@@ -650,11 +683,13 @@ def main():
             print("Property delivery operator access updated")
         else:
             if not 1<=args.port<=65535:raise ValueError("Invalid port")
-            with PortalServer(("127.0.0.1",args.port),accounts,args.live_test) as http:
-                print(f"Private local portal: http://127.0.0.1:{args.port} (synthetic only)",flush=True)
+            tls_context = staff_tls_context(args.tls_cert, args.tls_key)
+            scheme = "https" if tls_context else "http"
+            with PortalServer(("127.0.0.1",args.port),accounts,args.live_test,tls_context=tls_context) as http:
+                print(f"Private local portal: {scheme}://127.0.0.1:{args.port} (synthetic only)",flush=True)
                 try:http.serve_forever()
                 except KeyboardInterrupt:pass
     except (ValueError,OSError,sqlite3.Error):
-        parser.exit(1,"Portal operation failed. Check private account path, account name, password rules or port.\n")
+        parser.exit(1,"Portal operation failed. Check the private account path, account name, password, port or TLS files.\n")
 
 if __name__=="__main__":main()

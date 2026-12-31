@@ -44,7 +44,7 @@ class DemoHandler(guest.Handler):
         links = {
             "property_name": guest.PROPERTIES[prop]["name"],
             "guest_url": "/feedback?" + urlencode({"property": prop}),
-            "staff_url": f"http://127.0.0.1:{self.server.staff_port}/",
+            "staff_url": f"{'https' if self.server.tls_context else 'http'}://127.0.0.1:{self.server.staff_port}/",
         }
         page = (guest.ROOT/"landing.html").read_text(encoding="utf-8")
         for field, value in links.items():
@@ -74,13 +74,13 @@ class DemoPortalHandler(portal.PortalHandler):
                 "mode": self.data_mode(), "as_of": end.isoformat(), "rows": rows}
 
 class DemoPortalServer(guest.BoundedServer):
-    def __init__(self,address,accounts,store):
+    def __init__(self,address,accounts,store,*,tls_context=None):
         self.accounts=accounts
         self.inbox=store
         self.sessions=portal.Sessions()
         self.live=False
         self.login_budget=guest.RateBudget(12)
-        super().__init__(address,DemoPortalHandler,max_workers=4)
+        super().__init__(address,DemoPortalHandler,max_workers=4,tls_context=tls_context)
 
 @contextmanager
 def running(server):
@@ -94,7 +94,7 @@ def running(server):
             thread.join()
 
 @contextmanager
-def preview(property_id, password, guest_port=0, staff_port=0, *, inbox_directory=None):
+def preview(property_id, password, guest_port=0, staff_port=0, *, inbox_directory=None, tls_context=None):
     """Provision one disposable account and start both loopback-only services."""
     if property_id not in guest.PROPERTIES or property_id not in portal.PROPERTIES:
         raise ValueError("Invalid fictional property")
@@ -103,21 +103,26 @@ def preview(property_id, password, guest_port=0, staff_port=0, *, inbox_director
         accounts.create("demo_staff", property_id, password)
         with ExitStack() as stack:
             store=DemoStore(inbox_directory or directory, persistent=inbox_directory is not None)
-            sp=stack.enter_context(running(DemoPortalServer(("127.0.0.1", staff_port),accounts,store)))
-            guest_server=guest.BoundedServer(("127.0.0.1", guest_port),DemoHandler)
+            sp=stack.enter_context(running(DemoPortalServer(("127.0.0.1", staff_port),accounts,store,
+                                                           tls_context=tls_context)))
+            guest_server=guest.BoundedServer(("127.0.0.1", guest_port),DemoHandler,tls_context=tls_context)
             guest_server.store=store
             guest_server.property_id=property_id
             guest_server.staff_port=sp
             gp=stack.enter_context(running(guest_server))
             yield gp, sp
 
-def request(port, path, body=None, cookie=None, *, origin=None):
+def request(port, path, body=None, cookie=None, *, origin=None, client_tls=None):
     headers = {"Accept":"application/json"}
     if body is not None:
-        headers.update({"Origin":origin or f"http://127.0.0.1:{port}","Content-Type":"application/json"})
+        scheme = "https" if client_tls else "http"
+        headers.update({"Origin":origin or f"{scheme}://127.0.0.1:{port}","Content-Type":"application/json"})
     if cookie:
         headers["Cookie"] = cookie
-    conn = http.client.HTTPConnection("127.0.0.1",port,timeout=5)
+    if client_tls is not None:
+        conn = http.client.HTTPSConnection("127.0.0.1", port, timeout=5, context=client_tls)
+    else:
+        conn = http.client.HTTPConnection("127.0.0.1",port,timeout=5)
     try:
         conn.request("GET" if body is None else "POST", path,
                      None if body is None else json.dumps(body), headers)
@@ -229,22 +234,29 @@ def main():
     storage = parser.add_mutually_exclusive_group()
     storage.add_argument("--check",action="store_true",help="Run automatic HTTP smoke check, then exit; uses temporary ports")
     storage.add_argument("--inbox-directory", type=Path, help="Keep synthetic inbox entries and follow-up status in a private directory outside the repository")
+    parser.add_argument("--tls-cert", type=Path, help="Certificate for both local demo servers")
+    parser.add_argument("--tls-key", type=Path, help="Private key outside the repository")
     args=parser.parse_args()
     try:
         if args.check:
+            if args.tls_cert or args.tls_key:
+                parser.error("--check uses the standard loopback HTTP smoke test")
             check(args.property)
             return
         if not (1<=args.guest_port<=65535 and 1<=args.staff_port<=65535 and args.guest_port!=args.staff_port):
             raise ValueError("Choose different valid ports")
+        tls_context = portal.staff_tls_context(args.tls_cert, args.tls_key)
+        scheme = "https" if tls_context else "http"
         # Never accept a command-line password or allow getpass to echo it.
         with warnings.catch_warnings():
             warnings.simplefilter("error",getpass.GetPassWarning)
             password=getpass.getpass("Choose a temporary demo password (14–128 characters): ")
-        with preview(args.property,password,args.guest_port,args.staff_port,inbox_directory=args.inbox_directory) as (gp,sp):
+        with preview(args.property,password,args.guest_port,args.staff_port,
+                     inbox_directory=args.inbox_directory,tls_context=tls_context) as (gp,sp):
             del password
-            print(f"Product demo: http://127.0.0.1:{gp}/")
-            print(f"Guest form:   http://127.0.0.1:{gp}/feedback?"+urlencode({"property":args.property}))
-            print(f"Staff portal: http://127.0.0.1:{sp}/")
+            print(f"Product demo: {scheme}://127.0.0.1:{gp}/")
+            print(f"Guest form:   {scheme}://127.0.0.1:{gp}/feedback?"+urlencode({"property":args.property}))
+            print(f"Staff portal: {scheme}://127.0.0.1:{sp}/")
             print("Username: demo_staff (use the password you just chose)")
             print("Submit fictional feedback, then refresh the staff portal. The inbox retains rating and follow-up metadata. No emails are sent.")
             print("Inbox data is kept between sessions." if args.inbox_directory else "Inbox data is removed on normal exit.")

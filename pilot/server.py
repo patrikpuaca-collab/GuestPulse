@@ -116,11 +116,12 @@ class BoundedServer(ThreadingHTTPServer):
     """Local admission cap; no unbounded thread creation on concurrent connections."""
     daemon_threads = True
     request_queue_size = 16
-    def __init__(self, address, handler, *, max_workers=8, rate_limit=60):
+    def __init__(self, address, handler, *, max_workers=8, rate_limit=60, tls_context=None):
         if not 1 <= max_workers <= 64:
             raise ValueError("Invalid worker count")
         self.slots = threading.BoundedSemaphore(max_workers)
         self.budget = RateBudget(rate_limit)
+        self.tls_context = tls_context
         super().__init__(address, handler)
 
     def handle_error(self, request, client_address):
@@ -136,7 +137,8 @@ class BoundedServer(ThreadingHTTPServer):
     def process_request(self, request, address):
         if not self.slots.acquire(blocking=False):
             try:
-                request.sendall(b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nRetry-After: 2\r\nCache-Control: no-store\r\nContent-Length: 0\r\n\r\n")
+                if self.tls_context is None:
+                    request.sendall(b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nRetry-After: 2\r\nCache-Control: no-store\r\nContent-Length: 0\r\n\r\n")
             except OSError:
                 pass
             finally:
@@ -150,6 +152,13 @@ class BoundedServer(ThreadingHTTPServer):
 
     def process_request_thread(self, request, address):
         try:
+            if self.tls_context is not None:
+                # The worker cap and socket timeout also apply to TLS handshakes.
+                try:
+                    request = self.tls_context.wrap_socket(request, server_side=True)
+                except OSError:
+                    self.shutdown_request(request)
+                    return
             super().process_request_thread(request, address)
         finally:
             self.slots.release()
@@ -240,7 +249,8 @@ class Handler(BaseHTTPRequestHandler):
         if self.path != "/api/feedback":
             self.send(404, {"error": "Not found"})
             return
-        if self.headers.get_all("Origin", []) != ["http://" + self.headers["Host"]]:
+        scheme = "https" if self.server.tls_context is not None else "http"
+        if self.headers.get_all("Origin", []) != [scheme + "://" + self.headers["Host"]]:
             self.send(403, {"error": "Same-origin POST only"})
             return
         budget = getattr(self.server, "budget", None)

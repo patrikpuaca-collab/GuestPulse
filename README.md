@@ -32,6 +32,7 @@ See the [inbox walkthrough](pilot/README.md#keep-the-inbox-across-restarts).
 | --- | --- |
 | [Guest form and QR pilot](pilot/README.md) | Six-language form, opt-in choices, safe synthetic gateway and printable test QR |
 | [Local staff portal](dashboard/PORTAL.md) | Password-protected local accounts, property-scoped demo inbox, aggregates, CSV and session revocation |
+| [Staff app and one-property rehearsal](pilot/STAFF_APP_PILOT.md) | Home-screen installation, local HTTPS and a synthetic pilot checklist |
 | [Hotel dashboard and review assistant](dashboard/README.md) | Fictional or local synthetic analytics, monthly reports and human-reviewed multilingual drafts |
 | [Production readiness](pilot/DEPLOYMENT.md) | Explicit constraints, security preflight and launch gates |
 | [Development backlog](BACKLOG.md) | Audit findings, prioritized pilot work and acceptance checks |

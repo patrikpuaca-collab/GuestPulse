@@ -20,7 +20,7 @@
 | P0 | Operational complaint routing | The synthetic stack has a property-scoped issue view, guarded retries, and deduplicated Mailpit alerts. Define approved real recipients, a production delivery provider, and a recovery policy. |
 | P0 | Production staff permissions for follow-up | Move the synthetic viewer/editor behavior from the operator's local account database to production tenant membership. Rehearse revocation, audit retention and cross-property denial. |
 | P0 | Complete recovery and release gates | Pin verified image versions, use disposable CI, and rehearse a restore that includes the data, account assignments, configuration and a synthetic submission. Record recovery time and improve monitoring before live use. |
-| P1 | Guided setup for a single property | Create a property and staff account, preview the guest form, generate its QR, verify the manager's alert route and complete a test submission from a phone. |
+| P1 | Guided setup for a single property | Use the installable staff app and synthetic rehearsal checklist. Verify guest QR and home-screen install on physical phones, then rehearse account setup and the manager alert route on approved private HTTPS. |
 | P1 | Management reports | Put weekly and monthly trends, recurring issue counts and the existing draft assistant behind staff authorization. Export summaries without identifiers. |
 | P2 | Optional local AI | Validate language quality and recurring issue detection on fictional data. Keep template fallback, human approval and the feedback-to-inbox path available with AI disabled. |
 

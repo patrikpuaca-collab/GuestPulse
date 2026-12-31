@@ -5,6 +5,7 @@ import http.client
 import json
 import os
 import sqlite3
+import struct
 import tempfile
 import threading
 import unittest
@@ -193,6 +194,25 @@ class PortalTests(unittest.TestCase):
             self.assertEqual(self.req(path)[0],404)
         for path in ("/","/portal.js","/portal.css"):
             self.assertEqual(self.req(path)[0],200)
+
+    def test_staff_app_manifest_and_icons_are_public_assets(self):
+        status, page, _ = self.req("/")
+        self.assertEqual(status, 200)
+        self.assertIn(b'href="/staff.webmanifest"', page)
+        status, body, headers = self.req("/staff.webmanifest")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["Content-Type"], "application/manifest+json")
+        manifest = json.loads(body)
+        self.assertEqual((manifest["start_url"], manifest["scope"], manifest["display"]), ("/", "/", "standalone"))
+        for size in (180, 192, 512):
+            status, image, headers = self.req(f"/staff-{size}.png")
+            self.assertEqual((status, headers["Content-Type"]), (200, "image/png"))
+            self.assertEqual(image[:8], b"\x89PNG\r\n\x1a\n")
+            self.assertEqual(struct.unpack(">II", image[16:24]), (size, size))
+        for path in ("/staff-sw.js", "/staff-install.js"):
+            status, _, headers = self.req(path)
+            self.assertEqual((status, headers["Cache-Control"]), (200, "no-store"))
+        self.assertEqual(self.req("/api/me")[0], 401)
 
     def test_cross_property_isolation(self):
         a,b=self.sign_in(),self.sign_in("lavanda_staff")

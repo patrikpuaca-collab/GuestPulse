@@ -22,6 +22,7 @@ jobs:
           python3 -m unittest discover -s dashboard -p 'test_portal.py' -v
           node pilot/test_feedback.cjs
           node dashboard/test_portal_comparison.cjs
+          node dashboard/test_staff_pwa.cjs
       - run: python3 -m py_compile scripts/live_integration_test.py
       - run: bash -n scripts/import_workflows.sh && bash -n docker/postgres/init/01-init-dbs.sh
   stack-smoke:
