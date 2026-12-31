@@ -373,10 +373,10 @@ class PortalServer(BoundedServer):
 
 class PortalHandler(LocalHandler):
     def session_cookie_name(self):
-        return SECURE_COOKIE if self.server.tls_context is not None else COOKIE
+        return SECURE_COOKIE if self.is_https else COOKIE
 
     def set_session_cookie(self, token, max_age):
-        secure = "; Secure" if self.server.tls_context is not None else ""
+        secure = "; Secure" if self.is_https else ""
         self.pending_cookie = (f"{self.session_cookie_name()}={token}; Path=/; HttpOnly; "
                                f"SameSite=Strict; Max-Age={max_age}{secure}")
 
@@ -604,7 +604,7 @@ class PortalHandler(LocalHandler):
             inbox_route = None
         if self.path not in ("/api/login","/api/logout") and inbox_route is None and delivery is None:
             self.send(404,{"error":"Not found"});return
-        scheme = "https" if self.server.tls_context is not None else "http"
+        scheme = "https" if self.is_https else "http"
         if self.headers.get_all("Origin",[])!=[scheme+"://"+self.headers["Host"]]:
             self.send(403,{"error":"Same-origin POST only"});return
         if self.path=="/api/login":

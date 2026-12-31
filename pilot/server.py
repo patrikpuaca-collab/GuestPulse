@@ -9,6 +9,7 @@ import datetime as dt
 import json
 import os
 import re
+import ssl
 import urllib.error
 import urllib.request
 import uuid
@@ -195,6 +196,10 @@ class Handler(BaseHTTPRequestHandler):
     def version_string(self):
         return "GuestPulse-local"
 
+    @property
+    def is_https(self):
+        return isinstance(self.connection, ssl.SSLSocket)
+
     def send(self, code, body, content_type="application/json", retry_after=None):
         if isinstance(body, dict):
             body = json.dumps(body).encode()
@@ -249,7 +254,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path != "/api/feedback":
             self.send(404, {"error": "Not found"})
             return
-        scheme = "https" if self.server.tls_context is not None else "http"
+        scheme = "https" if self.is_https else "http"
         if self.headers.get_all("Origin", []) != [scheme + "://" + self.headers["Host"]]:
             self.send(403, {"error": "Same-origin POST only"})
             return

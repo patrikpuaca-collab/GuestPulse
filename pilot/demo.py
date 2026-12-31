@@ -44,7 +44,7 @@ class DemoHandler(guest.Handler):
         links = {
             "property_name": guest.PROPERTIES[prop]["name"],
             "guest_url": "/feedback?" + urlencode({"property": prop}),
-            "staff_url": f"{'https' if self.server.tls_context else 'http'}://127.0.0.1:{self.server.staff_port}/",
+            "staff_url": f"{'https' if self.is_https else 'http'}://127.0.0.1:{self.server.staff_port}/",
         }
         page = (guest.ROOT/"landing.html").read_text(encoding="utf-8")
         for field, value in links.items():
