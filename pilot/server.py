@@ -224,7 +224,8 @@ class Handler(BaseHTTPRequestHandler):
         hosts = self.headers.get_all("Host", [])
         fetch_sites = self.headers.get_all("Sec-Fetch-Site", [])
         forwarded = any(k.lower() == "forwarded" or k.lower().startswith("x-forwarded-") for k in self.headers.keys())
-        if len(hosts) != 1 or hosts[0] not in (f"127.0.0.1:{port}", f"localhost:{port}") or len(fetch_sites) > 1 or "cross-site" in fetch_sites or forwarded:
+        allowed_hosts = getattr(self.server, "allowed_hosts", (f"127.0.0.1:{port}", f"localhost:{port}"))
+        if len(hosts) != 1 or hosts[0] not in allowed_hosts or len(fetch_sites) > 1 or "cross-site" in fetch_sites or forwarded:
             self.send(403, {"error": "Local access only"})
             return False
         return True

@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import io
+import ipaddress
 from pathlib import Path
 import socket
 import shutil
@@ -13,8 +14,17 @@ import uuid
 from unittest.mock import patch
 
 import demo
+from pilot import phone_preview
 
 class DemoTests(unittest.TestCase):
+    def test_phone_preview_accepts_only_private_lan_interfaces(self):
+        interface = phone_preview.lan_interface("192.168.1.6/24")
+        self.assertEqual(str(interface.network), "192.168.1.0/24")
+        for value in ("127.0.0.1/24", "0.0.0.0/0", "192.168.1.0/24", "192.168.1.255/24",
+                      "192.168.1.6/31", "169.254.1.2/24", "8.8.8.8/24", "192.168.1.6", "::1/128"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                phone_preview.lan_interface(value)
+
     @unittest.skipUnless(shutil.which("openssl"), "OpenSSL is needed for an ephemeral test certificate")
     def test_https_preview_keeps_guest_origin_and_staff_cookie_secure(self):
         password = "fictional-password-123"
@@ -63,6 +73,27 @@ class DemoTests(unittest.TestCase):
                 self.assertEqual(code, 200)
                 self.assertIn("Secure", headers["Set-Cookie"].split("; "))
                 self.assertEqual(demo.request(staff, inbox, cookie=cookie, client_tls=client_tls)[0], 401)
+
+            # Use a loopback interface in CI to exercise the shared LAN listener.
+            loopback = ipaddress.IPv4Interface("127.0.0.1/24")
+            with patch.object(phone_preview, "lan_interface", return_value=loopback):
+                with phone_preview.phone_preview(loopback, 0, property_id, password, server_tls) as base:
+                    port = int(base.rsplit(":", 1)[1])
+
+                    def send(path, body=None, cookie=None):
+                        return demo.request(port, path, body, cookie, client_tls=client_tls)
+
+                    self.assertEqual(send("/staff.webmanifest")[0], 200)
+                    self.assertEqual(send(f"/feedback?property={property_id}")[0], 200)
+                    self.assertEqual(set(demo.json.loads(send("/api/properties")[1])["properties"]), {property_id})
+                    self.assertEqual(send(inbox)[0], 401)
+                    self.assertEqual(send("/api/feedback", foreign)[0], 400)
+                    self.assertEqual(send("/api/feedback", payload)[0], 201)
+                    status, _, headers = send("/api/login", login)
+                    self.assertEqual(status, 200)
+                    cookie = headers["Set-Cookie"].split(";", 1)[0]
+                    self.assertEqual([row["rating"] for row in demo.json.loads(send(inbox, cookie=cookie)[1])["rows"]], [2])
+                    self.assertEqual(send(f"/api/properties/{other}/inbox", cookie=cookie)[0], 404)
 
     def test_all_properties_offline(self):
         for prop in demo.guest.PROPERTIES:

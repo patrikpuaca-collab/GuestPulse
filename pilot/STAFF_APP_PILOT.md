@@ -23,9 +23,8 @@ use **Add to Home Screen**, and enable **Open as Web App** when offered.
 [Apple installation instructions](https://support.apple.com/en-az/guide/iphone/iphea86e5236/26/ios/26)
 
 The printed loopback links and default QR cards work only on the computer
-running GuestPulse. For physical phone testing, use an approved private HTTPS
-endpoint trusted by the devices. The local Python preview stays on loopback.
-The [deployment gates](DEPLOYMENT.md) apply before any real-property use.
+running GuestPulse. Use the private HTTPS phone preview below when testing
+physical phones. The [deployment gates](DEPLOYMENT.md) apply before any real-property use.
 
 Generate a single Villa Adriatic test card with the optional ReportLab
 dependency. Match the origin to the guest URL, including `https://` when testing
@@ -51,6 +50,34 @@ client, with `127.0.0.1` or `localhost` in its subject alternative names to matc
 the URL you open. The key stays outside the repository. Restrict its file to
 the operator account (mode `0600` on POSIX). Local HTTPS uses a host-scoped Secure
 staff session cookie. The loopback HTTP preview remains available for development.
+
+## Test on phones over private Wi-Fi
+
+Use the private LAN listener and the same trusted Wi-Fi network as the PC's
+Ethernet or Wi-Fi interface. The listener serves one fictional property.
+The guest form and staff app use one HTTPS origin. Feedback and staff sessions
+clear when the test ends.
+
+```powershell
+python pilot/phone_preview.py --lan 192.168.1.6/24 --port 8843 --minutes 120 --property villa_adriatic_01 --tls-cert ../guestpulse-test-tls/lan.pem --tls-key ../guestpulse-test-tls/lan.key
+python pilot/qr_cards.py --base-url https://192.168.1.6:8843 --property villa_adriatic_01 --output ../villa-adriatic-phone-qr.html
+```
+
+Replace the example address with the PC's private IPv4 address and prefix. The
+certificate must include that exact IP in its subject alternative names, and
+the phone must trust its test issuer. Share only the public CA certificate or
+the iPhone trust profile through a private transfer. On iPhone, install the
+profile and enable trust in **Settings → General → About → Certificate Trust
+Settings**. On Android, install the test issuer as a **CA certificate** in
+**Security & privacy → Encryption & credentials**. Remove the test trust entry
+when the rehearsal ends. [Apple certificate trust](https://support.apple.com/en-us/102390)
+· [Android certificate settings](https://support.google.com/pixelphone/answer/2844832)
+
+The listener verifies the exact host and the LAN subnet, uses no upstream webhook
+or mail service, and expires at the configured time. If Windows blocks the
+connection, use a temporary inbound rule scoped to the listener's program,
+local IP, interface, port and the test subnet. Remove that rule when the
+listener stops. [Windows firewall rule options](https://learn.microsoft.com/en-us/powershell/module/netsecurity/new-netfirewallrule)
 
 ## One-property rehearsal checklist
 

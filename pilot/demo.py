@@ -74,13 +74,13 @@ class DemoPortalHandler(portal.PortalHandler):
                 "mode": self.data_mode(), "as_of": end.isoformat(), "rows": rows}
 
 class DemoPortalServer(guest.BoundedServer):
-    def __init__(self,address,accounts,store,*,tls_context=None):
+    def __init__(self,address,accounts,store,*,tls_context=None,handler=DemoPortalHandler):
         self.accounts=accounts
         self.inbox=store
         self.sessions=portal.Sessions()
         self.live=False
         self.login_budget=guest.RateBudget(12)
-        super().__init__(address,DemoPortalHandler,max_workers=4,tls_context=tls_context)
+        super().__init__(address,handler,max_workers=4,tls_context=tls_context)
 
 @contextmanager
 def running(server):
