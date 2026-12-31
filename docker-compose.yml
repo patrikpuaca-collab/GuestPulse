@@ -22,6 +22,7 @@ services:
       - ./docker/postgres/init/01-init-dbs.sh:/docker-entrypoint-initdb.d/01-init-dbs.sh:ro
       - ./sql/schema_guestpulse.sql:/opt/guestpulse-sql/schema_guestpulse.sql:ro
       - ./sql/002_optional_ai_enrichment.sql:/opt/guestpulse-sql/002_optional_ai_enrichment.sql:ro
+      - ./sql/003_synthetic_feedback_follow_up.sql:/opt/guestpulse-sql/003_synthetic_feedback_follow_up.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${POSTGRES_SUPERUSER:-postgres} -d ${GUESTPULSE_DB_NAME:-guestpulse}"]
       interval: 5s

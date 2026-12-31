@@ -11,10 +11,31 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 import portal
+from dashboard import postgres_inbox
 
 PASSWORD="synthetic-test-password-2026"
 
 class AccountTests(unittest.TestCase):
+    def test_postgres_inbox_uses_fixed_property_login_and_scoped_response(self):
+        inbox = postgres_inbox.PostgresInbox()
+        prop = "hotel_lavanda"
+        with patch.object(postgres_inbox.subprocess, "run") as process:
+            process.return_value.stdout = "[]"
+            self.assertEqual(inbox.entries(prop), [])
+            command = process.call_args.args[0]
+            self.assertEqual(command[command.index("-U")+1], "guestpulse_inbox_hotel_lavanda")
+            self.assertIn("/var/run/postgresql", command)
+            self.assertIn("SELECT guestpulse.inbox_entries();", process.call_args.kwargs["input"])
+            process.return_value.stdout = json.dumps([
+                dict.fromkeys(postgres_inbox.FIELDS) | {"property_id": "villa_adriatic_01"},
+            ])
+            with self.assertRaises(ValueError):
+                inbox.entries(prop)
+            process.reset_mock()
+            with self.assertRaises(ValueError):
+                inbox.entries("unknown")
+            process.assert_not_called()
+
     def test_password_storage_and_disable(self):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/"accounts.sqlite3"

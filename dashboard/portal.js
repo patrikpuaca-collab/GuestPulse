@@ -41,7 +41,11 @@ async function initialize(){
   el('signin').hidden=true;el('dashboard').hidden=false;el('boot').hidden=true;
   el('property-name').textContent=user.property_name;el('identity').textContent='Signed in as '+user.username;
   el('inbox').hidden=!user.inbox;
-  el('inbox-storage').textContent=user.inbox==='persistent'?'Saved locally between demo sessions.':'Feedback and status clear when this demo stops.';
+  el('inbox-storage').textContent={
+   postgres:'Latest 100 synthetic submissions. Follow-up is saved in PostgreSQL.',
+   persistent:'Saved locally between demo sessions.',
+   temporary:'Feedback and status clear when this demo stops.'
+  }[user.inbox]||'';
   await Promise.all([refresh(),refreshInbox()]);
  }
  catch(e){showSignIn(e.status===401?'':e.message)}
@@ -90,7 +94,8 @@ function renderInbox(){
   const details=node('div');
   const rating=node('strong',row.rating+' / 5');
   const date=new Date(row.received_at).toLocaleString();
-  details.append(rating,node('p',date+' · '+row.language.toUpperCase()+(row.rating<=2?' · Flagged for follow-up':'')));
+  const flagged=row.flagged??row.rating<=2;
+  details.append(rating,node('p',date+' · '+row.language.toUpperCase()+(flagged?' · Flagged for follow-up':'')));
   if(row.updated_at)details.append(node('p','Updated by '+row.updated_by+' · '+new Date(row.updated_at).toLocaleString()));
   const form=node('form',undefined,'inbox-action');
   const status=node('select');

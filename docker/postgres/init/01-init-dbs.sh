@@ -46,4 +46,8 @@ SELECT format('GRANT SELECT, INSERT ON guestpulse.ai_enrichment TO %I', :'gp_use
 SELECT format('GRANT USAGE, SELECT ON SEQUENCE guestpulse.errors_error_id_seq TO %I', :'gp_user')\gexec
 EOSQL
 
+# Add the synthetic staff inbox and its scoped runtime roles.
+psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$GUESTPULSE_DB_NAME" \
+  -f /opt/guestpulse-sql/003_synthetic_feedback_follow_up.sql
+
 echo "GuestPulse DB initialization completed (isolated n8n + guestpulse databases)."

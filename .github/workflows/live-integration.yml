@@ -330,6 +330,13 @@ jobs:
           print('PASS two authenticated properties isolated, additional access granted and revoked, unauthenticated access denied, logout revoked')
           PYPORTAL
 
+      - name: Verify PostgreSQL inbox isolation, concurrent edits and restart persistence
+        run: |
+          set -a
+          source .env
+          set +a
+          python3 scripts/test_postgres_inbox_live.py --disposable-stack
+
       - name: Rehearse database backup and restore on synthetic data
         run: |
           python3 -m unittest discover -s scripts -p 'test_recovery.py' -v

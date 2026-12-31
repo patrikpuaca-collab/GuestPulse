@@ -25,7 +25,7 @@ class DemoStore:
         if os.name == "posix" and directory.stat().st_mode & 0o077:
             raise ValueError("Use a private inbox directory (POSIX mode 0700)")
         self.path = directory / "inbox.sqlite3"
-        self.persistent = persistent
+        self.storage_mode = "persistent" if persistent else "temporary"
         self.capacity = capacity
         try:
             os.close(os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))

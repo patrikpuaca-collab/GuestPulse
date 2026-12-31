@@ -25,6 +25,7 @@ PROJECT = ROOT.parent
 sys.path.insert(0, str(PROJECT))
 from pilot.server import BoundedServer, RateBudget, Handler as LocalHandler, strict_json
 from pilot.inbox import STATUSES
+from dashboard.postgres_inbox import PostgresInbox
 
 PROPERTIES = json.loads((PROJECT/"pilot"/"properties.json").read_text(encoding="utf-8"))
 DEFAULT_ACCOUNTS = Path.home()/".guestpulse"/"portal"/"accounts.sqlite3"
@@ -268,6 +269,7 @@ class PortalServer(BoundedServer):
         self.accounts=accounts
         self.sessions=Sessions()
         self.live=live
+        self.inbox=PostgresInbox() if live else None
         self.login_budget=RateBudget(12)
         super().__init__(address,PortalHandler,max_workers=4,**kwargs)
 
@@ -341,7 +343,7 @@ class PortalHandler(LocalHandler):
                 self.send(400, {"error": "Invalid follow-up status or revision"})
                 return
             result = self.server.inbox.update_status(prop, item_id, data["revision"], data["status"], username)
-        except (sqlite3.Error, OSError):
+        except (sqlite3.Error, OSError, ValueError, subprocess.SubprocessError):
             self.send(503, {"error": "Feedback inbox unavailable"})
             return
         if result == "missing":
@@ -377,7 +379,7 @@ class PortalHandler(LocalHandler):
             identity = {"username":username,"property_id":prop,"property_name":PROPERTIES[prop]["name"],
                         "mode":self.data_mode(),"properties":[{"id":p,"name":PROPERTIES[p]["name"]} for p in properties]}
             if inbox is not None:
-                identity["inbox"] = "persistent" if inbox.persistent else "temporary"
+                identity["inbox"] = inbox.storage_mode
             self.send(200, identity)
             return
         try:

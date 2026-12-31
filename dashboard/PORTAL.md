@@ -70,6 +70,29 @@ Properties without fixture data show an empty report. The browser never
 receives account hashes, tokens in JSON, guest names, email addresses or raw
 feedback. It supports the last 7/30/90 days and daily, rating and sentiment views.
 
+The same mode opens the PostgreSQL-backed **Feedback inbox**. Submit from the
+[synthetic QR gateway](../pilot/README.md#full-synthetic-integration-local-disposable-stack),
+select the staff property, and refresh. The inbox displays the latest 100 events
+for that property with reserved `@example.invalid` addresses. It reads stored
+classification flags and keeps the status, revision, last editor and edit time.
+Existing synthetic events appear as open until changed. CSV remains aggregate-only.
+
+Fresh disposable stacks apply `sql/003_synthetic_feedback_follow_up.sql` at
+initialization. For an existing **disposable synthetic** volume, apply it from
+the repository root before starting the staff portal. The command below uses
+the default local database and administrator names.
+
+```powershell
+Get-Content -Raw sql/003_synthetic_feedback_follow_up.sql | docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U postgres -d guestpulse
+```
+
+The portal checks staff property grants before choosing a fixed PostgreSQL
+login. Each login can execute the inbox functions for its own fictional
+property. The functions restrict the exposed columns and use the database
+session's login to select the property. The logins have no direct table grants.
+The disposable container's local socket and Docker access are trusted operator
+interfaces. Keep its default TCP password authentication and loopback binding.
+
 **Do not run the original `dashboard/server.py --live` alongside the staff
 portal on shared systems.** That development-only admin dashboard has
 unauthenticated aggregate endpoints. The portal is a separate server on
@@ -114,8 +137,9 @@ Synthetic data only; **do not use with real guest information**.
   outside this prototype's trust boundary.
 - Local Host/Origin checks, forwarded-header rejection, no-store responses,
   size/worker bounds, and login throttling are defenses, not public auth.
-- Tenant scope is **application-layer only**. Existing PostgreSQL role has
-  broad aggregate read access; database RLS, production identity lifecycle,
+- The aggregate portal checks property at the application layer. The
+  PostgreSQL inbox also scopes each function call to the database login.
+  Production identity lifecycle, broader database isolation,
   MFA, recovery, audit logging, session management across workers, encrypted
   backups, TLS, distributed rate limits and authorization review remain
   required before real deployment. Small aggregates can still identify people.
@@ -131,4 +155,6 @@ node --check dashboard/portal.js
 
 The disposable integration workflow creates two synthetic property accounts,
 reconciles scoped totals with PostgreSQL and checks cross-property denial,
-grant and revocation without signing out.
+grant and revocation without signing out. It also checks direct database
+privileges, races two status edits against one revision, and restarts the
+disposable PostgreSQL container and portal before reading the saved state.
