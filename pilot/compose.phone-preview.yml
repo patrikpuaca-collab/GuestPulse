@@ -1,0 +1,30 @@
+name: guestpulse-phone-preview
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: guestpulse
+      POSTGRES_PASSWORD_FILE: /run/secrets/phone_pg_password
+    secrets:
+      - phone_pg_password
+    volumes:
+      - phone_pg_data:/var/lib/postgresql/data
+      - ../sql/schema_guestpulse.sql:/docker-entrypoint-initdb.d/001_schema.sql:ro
+      - ../sql/003_synthetic_feedback_follow_up.sql:/docker-entrypoint-initdb.d/003_follow_up.sql:ro
+      - ../sql/004_synthetic_inbox_assignment_history.sql:/docker-entrypoint-initdb.d/004_assignment_history.sql:ro
+      - ../sql/008_synthetic_phone_preview.sql:/docker-entrypoint-initdb.d/008_phone_preview.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "guestpulse"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    networks:
+      - private
+volumes:
+  phone_pg_data:
+networks:
+  private:
+    internal: true
+secrets:
+  phone_pg_password:
+    file: ../../.guestpulse-phone-db-password

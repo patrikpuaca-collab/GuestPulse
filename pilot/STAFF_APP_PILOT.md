@@ -55,13 +55,38 @@ staff session cookie. The loopback HTTP preview remains available for developmen
 
 Use the private LAN listener and the same trusted Wi-Fi network as the PC's
 Ethernet or Wi-Fi interface. The listener serves one fictional property.
-The guest form and staff app use one HTTPS origin. Feedback and staff sessions
-clear when the test ends.
+The guest form and staff app use one HTTPS origin. With PostgreSQL, the
+inbox, assignments and status history persist across restarts. Staff
+sessions are temporary.
+
+Start the dedicated PostgreSQL service before enabling this mode. Create a
+private password file at `../.guestpulse-phone-db-password` from the repository
+root. The file stays outside Git. The Compose project uses a separate volume
+and has no published database port.
 
 ```powershell
-python pilot/phone_preview.py --lan 192.168.1.6/24 --port 8843 --minutes 120 --property villa_adriatic_01 --tls-cert ../guestpulse-test-tls/lan.pem --tls-key ../guestpulse-test-tls/lan.key
+docker compose -f pilot/compose.phone-preview.yml up -d --wait postgres
+python pilot/phone_preview.py --postgres --lan 192.168.1.6/24 --port 8843 --minutes 120 --property villa_adriatic_01 --tls-cert ../guestpulse-test-tls/lan.pem --tls-key ../guestpulse-test-tls/lan.key
 python pilot/qr_cards.py --base-url https://192.168.1.6:8843 --property villa_adriatic_01 --output ../villa-adriatic-phone-qr.html
 ```
+
+Choose separate temporary passwords when prompted for `demo_staff` and
+`demo_frontdesk`. Scan the QR, send a fictional rating, sign in as
+`demo_staff`, and assign the item to `demo_frontdesk`. Sign in as
+`demo_frontdesk`, change the status, and verify the actor and transition
+in the item's history. The QR flow stores a synthetic alias, rating,
+language and review consent. It discards the supplied email and free text.
+Use `docker compose -f pilot/compose.phone-preview.yml stop postgres` after
+the test to retain the volume. The original temporary SQLite mode is
+available when the PostgreSQL options are omitted.
+
+For a native PostgreSQL install, use a dedicated cluster listening only on
+`127.0.0.1` with SCRAM authentication. Create a `guestpulse` database and
+apply `schema_guestpulse.sql`, migrations `003` and `004`, then `008` from
+`sql/`. Set a generated password on each property inbox login used for the
+preview and store it in a private libpq password file. Replace `--postgres`
+with `--postgres-port <port> --postgres-passfile <path>` and supply
+`--psql <path>` if the client is outside PATH.
 
 Replace the example address with the PC's private IPv4 address and prefix. The
 certificate must include that exact IP in its subject alternative names, and
@@ -81,11 +106,11 @@ listener stops. [Windows firewall rule options](https://learn.microsoft.com/en-u
 
 ## One-property rehearsal checklist
 
-Use the fictional Villa Adriatic property and synthetic feedback. The offline
-preview supports guest submission and status updates. Use the disposable
-PostgreSQL stack for staff assignments, history and Mailpit alerts. Provision
-an editor and viewer for Villa Adriatic. Keep a second fictional property as
-an isolation test only.
+Use the fictional Villa Adriatic property and synthetic feedback. The
+PostgreSQL phone preview supports guest submission, assignment and status
+history. Use the authenticated synthetic integration stack to rehearse
+complaint routing and Mailpit alerts. Keep a second fictional property
+for isolation tests.
 
 | Walkthrough | Pass condition |
 | --- | --- |

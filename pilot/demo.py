@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 import secrets
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import threading
@@ -54,7 +55,7 @@ class DemoHandler(guest.Handler):
     def demo_feedback(self,event):
         try:
             status=self.server.store.accept(event)
-        except (sqlite3.Error, OSError):
+        except (sqlite3.Error, OSError, ValueError, subprocess.SubprocessError):
             self.send(503, {"error":"Feedback storage unavailable"})
             return
         if status=="full":

@@ -20,6 +20,12 @@ DELIVERY_FIELDS = {"id", "property_id", "inbox_id", "received_at", "state", "att
 
 class PostgresInbox:
     storage_mode = "postgres"
+    compose_options = ()
+    psql_env = None
+
+    def psql_command(self, role):
+        return ["docker", "compose", *self.compose_options, "exec", "-T", "postgres", "psql",
+                "-h", "/var/run/postgresql", "-U", role, "-d", "guestpulse"]
 
     def query(self, prop, statement, *, delivery_operator=False, **params):
         role = ROLES.get(prop)
@@ -27,14 +33,12 @@ class PostgresInbox:
             raise ValueError("Invalid inbox property")
         if delivery_operator:
             role = "guestpulse_delivery_" + prop
-        command = ["docker", "compose", "exec", "-T", "postgres", "psql",
-                   "-X", "-qAtw", "-h", "/var/run/postgresql", "-U", role, "-d", "guestpulse",
-                   "-v", "ON_ERROR_STOP=1"]
+        command = [*self.psql_command(role), "-X", "-qAtw", "-v", "ON_ERROR_STOP=1"]
         for key, value in params.items():
             command += ["-v", f"{key}={value}"]
         result = subprocess.run(
             command, cwd=ROOT, input="SET statement_timeout='8s'; SET TIME ZONE 'UTC';\n" + statement + "\n",
-            encoding="utf-8", capture_output=True, timeout=15, check=True,
+            encoding="utf-8", capture_output=True, timeout=15, check=True, env=self.psql_env,
         )
         return result.stdout.strip()
 

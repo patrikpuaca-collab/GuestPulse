@@ -5,7 +5,10 @@ import html
 import re
 from pathlib import Path
 from urllib.parse import urlsplit, urlencode
-from server import PROPERTIES
+if __package__:
+    from .server import PROPERTIES
+else:
+    from server import PROPERTIES
 
 def origin(raw):
     url = urlsplit(raw)
