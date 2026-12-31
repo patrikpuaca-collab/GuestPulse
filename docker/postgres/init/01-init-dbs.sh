@@ -49,5 +49,7 @@ EOSQL
 # Add the synthetic staff inbox and its scoped runtime roles.
 psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$GUESTPULSE_DB_NAME" \
   -f /opt/guestpulse-sql/003_synthetic_feedback_follow_up.sql
+psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$GUESTPULSE_DB_NAME" \
+  -f /opt/guestpulse-sql/004_synthetic_inbox_assignment_history.sql
 
 echo "GuestPulse DB initialization completed (isolated n8n + guestpulse databases)."

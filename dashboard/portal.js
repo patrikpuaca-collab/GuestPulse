@@ -1,7 +1,7 @@
 'use strict';
 const el=id=>document.getElementById(id);
 let snapshot=null, generation=0, currentUser=null, exporting=false;
-let inboxRows=[], inboxGeneration=0;
+let inboxRows=[], inboxStaff=[], inboxGeneration=0;
 const FOLLOW_UP=Object.freeze({open:'Open',in_progress:'In progress',resolved:'Resolved'});
 function node(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n}
 const MODE_LABELS=Object.freeze({'fictional':'Fictional example dataset','synthetic-live':'Local synthetic database','linked-demo':'Connected offline demo · Rating-only triage · Resets on restart'});
@@ -81,9 +81,82 @@ async function refresh(){
 function clearInbox(){
  inboxGeneration++;
  inboxRows=[];
+ inboxStaff=[];
  el('inbox-items').replaceChildren();
  el('inbox-message').textContent='';
  el('inbox-empty').hidden=true;
+}
+function inboxEditor(row,{field,current,options,label,button,suffix,message}){
+ const form=node('form',undefined,'inbox-action');
+ const select=node('select');
+ select.setAttribute('aria-label',label);
+ for(const [value,text,disabled] of options){
+  const option=node('option',text);
+  option.value=value;
+  option.disabled=Boolean(disabled);
+  select.append(option);
+ }
+ select.value=current;
+ const save=node('button',button,'outline');
+ save.type='submit';save.disabled=true;
+ select.addEventListener('change',()=>{save.disabled=select.value===current});
+ form.addEventListener('submit',async event=>{
+  event.preventDefault();
+  if(save.disabled)return;
+  const user=currentUser;
+  save.disabled=true;select.disabled=true;
+  try{
+   const value=field==='assignee'&&!select.value?null:select.value;
+   await api(propertyPath(user,'/inbox/'+row.id+suffix),{[field]:value,revision:row.revision});
+   if(currentUser===user)await refreshInbox(message);
+  }catch(error){
+   if(currentUser!==user)return;
+   if(error.status===401)showSignIn('Session expired. Sign in again.');
+   else if([400,404,409].includes(error.status))await refreshInbox(error.message);
+   else{el('inbox-message').textContent=error.message;select.disabled=false;save.disabled=false}
+  }
+ });
+ form.append(select,save);
+ return form;
+}
+function inboxHistory(row,user){
+ const details=node('details',undefined,'inbox-history');
+ const message=node('p');
+ message.setAttribute('role','status');
+ const list=node('ol');
+ const more=node('button','Load older changes','outline');
+ more.type='button';more.hidden=true;
+ let requested=false, before=null;
+ async function load(){
+  more.disabled=true;
+  message.textContent='Loading history…';
+  try{
+   const query=before===null?'':'?before='+encodeURIComponent(before);
+   const data=await api(propertyPath(user,'/inbox/'+row.id+'/history'+query));
+   if(currentUser!==user||!details.isConnected)return;
+   if(data.property_id!==user.property_id||data.id!==row.id||!Array.isArray(data.rows))throw Error('Unexpected status history');
+   for(const change of data.rows){
+    const time=new Date(change.changed_at).toLocaleString();
+    list.append(node('li',FOLLOW_UP[change.previous_status]+' → '+FOLLOW_UP[change.status]+' · '+change.changed_by+' · '+time));
+   }
+   before=data.next_before;
+   more.textContent='Load older changes';
+   more.hidden=before===null;
+   message.textContent=list.childElementCount?'':'No status changes recorded.';
+  }catch(error){
+   if(currentUser!==user||!details.isConnected)return;
+   if(error.status===401){showSignIn('Session expired. Sign in again.');return}
+   if(error.status===404){list.replaceChildren();more.hidden=true}
+   else{more.textContent='Retry loading history';more.hidden=false}
+   message.textContent=error.message;
+  }finally{more.disabled=false}
+ }
+ details.addEventListener('toggle',()=>{
+  if(details.open&&!requested){requested=true;load()}
+ });
+ more.addEventListener('click',load);
+ details.append(node('summary','Status history'),message,list,more);
+ return details;
 }
 function renderInbox(){
  const filter=el('inbox-filter').value;
@@ -97,35 +170,22 @@ function renderInbox(){
   const flagged=row.flagged??row.rating<=2;
   details.append(rating,node('p',date+' · '+row.language.toUpperCase()+(flagged?' · Flagged for follow-up':'')));
   if(row.updated_at)details.append(node('p','Updated by '+row.updated_by+' · '+new Date(row.updated_at).toLocaleString()));
-  const form=node('form',undefined,'inbox-action');
-  const status=node('select');
-  status.setAttribute('aria-label','Status for '+date+', '+row.rating+' out of 5');
-  for(const [value,label] of Object.entries(FOLLOW_UP)){
-   const option=node('option',label);
-   option.value=value;
-   status.append(option);
+  const actions=node('div',undefined,'inbox-actions');
+  actions.append(inboxEditor(row,{
+   field:'status',current:row.status,options:Object.entries(FOLLOW_UP),
+   label:'Status for '+date+', '+row.rating+' out of 5',button:'Save status',suffix:'',message:'Status saved.'
+  }));
+  if(currentUser.inbox==='postgres'){
+   const assignee=row.assigned_to||'';
+   const options=[['','Unassigned'],...inboxStaff.map(name=>[name,name])];
+   if(assignee&&!inboxStaff.includes(assignee))options.push([assignee,assignee+' (access removed)',true]);
+   actions.append(inboxEditor(row,{
+    field:'assignee',current:assignee,options,label:'Assigned staff for '+date+', '+row.rating+' out of 5',
+    button:'Save assignment',suffix:'/assignment',message:'Assignment saved.'
+   }));
+   details.append(inboxHistory(row,currentUser));
   }
-  status.value=row.status;
-  const save=node('button','Save status','outline');
-  save.type='submit';save.disabled=true;
-  status.addEventListener('change',()=>{save.disabled=status.value===row.status});
-  form.addEventListener('submit',async event=>{
-   event.preventDefault();
-   if(save.disabled)return;
-   const user=currentUser;
-   save.disabled=true;status.disabled=true;
-   try{
-    await api(propertyPath(user,'/inbox/'+row.id),{status:status.value,revision:row.revision});
-    if(currentUser===user)await refreshInbox('Status saved.');
-   }catch(error){
-    if(currentUser!==user)return;
-    if(error.status===401)showSignIn('Session expired. Sign in again.');
-    else if(error.status===404||error.status===409)await refreshInbox(error.message);
-    else{el('inbox-message').textContent=error.message;status.disabled=false;save.disabled=false}
-   }
-  });
-  form.append(status,save);
-  entry.append(details,form);
+  entry.append(details,actions);
   return entry;
  }));
 }
@@ -141,6 +201,11 @@ async function refreshInbox(message=''){
      !data.rows.every(row=>row.property_id===user.property_id&&/^[a-f0-9]{32}$/.test(row.id)&&Object.hasOwn(FOLLOW_UP,row.status))){
    throw Error('Unexpected feedback inbox response');
   }
+  if(user.inbox==='postgres'&&(!Array.isArray(data.assignable_staff)||!data.assignable_staff.every(
+   name=>typeof name==='string'&&/^[a-z0-9][a-z0-9_.-]{2,39}$/.test(name)))){
+   throw Error('Unexpected property staff list');
+  }
+  inboxStaff=data.assignable_staff||[];
   inboxRows=data.rows;
   renderInbox();
   el('inbox-message').textContent=message||(!inboxRows.length?'No feedback yet. Submit a fictional rating to try the inbox.':'');

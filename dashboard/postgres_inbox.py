@@ -11,7 +11,9 @@ ROLES = {
     "marina_boutique": "guestpulse_inbox_marina_boutique",
 }
 FIELDS = {"id", "property_id", "received_at", "rating", "language", "flagged",
-          "status", "revision", "updated_at", "updated_by"}
+          "status", "revision", "updated_at", "updated_by", "assigned_to"}
+HISTORY_FIELDS = {"revision", "previous_status", "status", "changed_at", "changed_by"}
+HISTORY_PAGE_SIZE = 50
 
 
 class PostgresInbox:
@@ -41,10 +43,35 @@ class PostgresInbox:
         return rows
 
     def update_status(self, prop, item_id, revision, status, username):
-        result = self.query(
+        return self.write_result(
             prop, "SELECT guestpulse.inbox_update(:'item_id'::uuid, :'revision'::bigint, :'status', :'actor');",
             item_id=item_id, revision=revision, status=status, actor=username,
         )
+
+    def assign(self, prop, item_id, revision, assignee, username):
+        return self.write_result(
+            prop, "SELECT guestpulse.inbox_assign(:'item_id'::uuid, :'revision'::bigint, NULLIF(:'assignee', ''), :'actor');",
+            item_id=item_id, revision=revision, assignee=assignee or "", actor=username,
+        )
+
+    def write_result(self, prop, statement, **params):
+        result = self.query(prop, statement, **params)
         if result not in ("saved", "missing", "conflict"):
             raise ValueError("Unexpected inbox update result")
         return result
+
+    def history(self, prop, item_id, before):
+        rows = json.loads(self.query(
+            prop, "SELECT guestpulse.inbox_status_history(:'item_id'::uuid, NULLIF(:'before', '')::bigint);",
+            item_id=item_id, before=before or "",
+        ))
+        if rows is None:
+            return None
+        if not isinstance(rows, list) or len(rows) > HISTORY_PAGE_SIZE + 1 or any(
+            not isinstance(row, dict) or set(row) != HISTORY_FIELDS or type(row["revision"]) is not int
+            for row in rows
+        ):
+            raise ValueError("Unexpected inbox history")
+        page = rows[:HISTORY_PAGE_SIZE]
+        next_before = page[-1]["revision"] if len(rows) > HISTORY_PAGE_SIZE else None
+        return {"rows": page, "next_before": next_before}

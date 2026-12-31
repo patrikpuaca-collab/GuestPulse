@@ -77,19 +77,34 @@ for that property with reserved `@example.invalid` addresses. It reads stored
 classification flags and keeps the status, revision, last editor and edit time.
 Existing synthetic events appear as open until changed. CSV remains aggregate-only.
 
-Fresh disposable stacks apply `sql/003_synthetic_feedback_follow_up.sql` at
-initialization. For an existing **disposable synthetic** volume, apply it from
-the repository root before starting the staff portal. The command below uses
-the default local database and administrator names.
+Choose an active staff member from **Assigned staff** and select **Save assignment**.
+Choose **Unassigned** to clear it. Staff from another property appear only if the
+operator grants them access to this one. Revoking or disabling an account removes
+it from the assignment list immediately. A prior assignment stays visible until
+staff reassign or clear it.
+
+Open an entry's **Status history** to see changes newest first, with the old and
+new status, editor and time. Assignment edits and unchanged status submissions
+leave the status history alone. History starts when migration 004 is applied.
+Existing statuses and revisions are preserved. Status and assignment edits share
+a revision, so stale edits must refresh before saving again.
+
+Fresh disposable stacks apply migrations 003 and 004 at initialization. For an
+existing **disposable synthetic** volume, stop the staff portal and apply both
+in order from the repository root before restarting it. These commands use the
+default local database and administrator names.
 
 ```powershell
 Get-Content -Raw sql/003_synthetic_feedback_follow_up.sql | docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U postgres -d guestpulse
+Get-Content -Raw sql/004_synthetic_inbox_assignment_history.sql | docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U postgres -d guestpulse
 ```
 
 The portal checks staff property grants before choosing a fixed PostgreSQL
 login. Each login can execute the inbox functions for its own fictional
 property. The functions restrict the exposed columns and use the database
 session's login to select the property. The logins have no direct table grants.
+The portal validates the assignee against the local account directory.
+PostgreSQL records each actual status transition in the same transaction as the update.
 The disposable container's local socket and Docker access are trusted operator
 interfaces. Keep its default TCP password authentication and loopback binding.
 
@@ -157,4 +172,6 @@ The disposable integration workflow creates two synthetic property accounts,
 reconciles scoped totals with PostgreSQL and checks cross-property denial,
 grant and revocation without signing out. It also checks direct database
 privileges, races two status edits against one revision, and restarts the
-disposable PostgreSQL container and portal before reading the saved state.
+disposable PostgreSQL container and portal before reading the saved status,
+assignment and history. It verifies disabled staff, cross-property assignment
+and history denial, and grant revocation inside an existing session.

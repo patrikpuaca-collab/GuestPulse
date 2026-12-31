@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Private, local-only hotel staff portal; synthetic preview, not production auth."""
 import argparse
-from contextlib import closing
+from contextlib import closing, contextmanager
 import csv
 import io
 import datetime as dt
@@ -145,6 +145,26 @@ class Accounts:
         primary = rows[0][0]
         return (primary, *(prop for _, prop in rows if prop in PROPERTIES and prop != primary))
 
+    @staticmethod
+    def active_property_staff(db, prop):
+        rows = db.execute("""SELECT accounts.username, accounts.property_id FROM accounts
+            WHERE accounts.active=1 AND (accounts.property_id=? OR EXISTS (
+                SELECT 1 FROM additional_property_access AS access
+                WHERE access.username=accounts.username AND access.property_id=?
+            )) ORDER BY accounts.username""", (prop, prop))
+        return [username for username, primary in rows if primary in PROPERTIES]
+
+    def staff_for(self, prop):
+        with closing(self.connect()) as db:
+            return self.active_property_staff(db, prop)
+
+    @contextmanager
+    def assignment_staff(self, prop):
+        # Serialize grant changes with assignment validation and its PostgreSQL write.
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            yield self.active_property_staff(db, prop)
+
 class Sessions:
     def __init__(self, ttl=1800, capacity=128, clock=time.monotonic):
         self.ttl,self.capacity,self.clock=ttl,capacity,clock
@@ -207,7 +227,9 @@ def live_rows(prop):
 
 REPORT_PATHS = {f"/api/report.csv?days={days}":days for days in (7,30,90)}
 SCOPED_ANALYTICS = re.compile(r"/api/properties/([A-Za-z0-9_-]{1,64})(/summary|/report\.csv\?days=(?:7|30|90))")
-SCOPED_INBOX = re.compile(r"/api/properties/([A-Za-z0-9_-]{1,64})/inbox(?:/([a-f0-9]{32}))?")
+SCOPED_INBOX = re.compile(r"/api/properties/([A-Za-z0-9_-]{1,64})/inbox"
+                          r"(?:/([a-f0-9]{32})(?:/(assignment|history)(?:\?before=([1-9][0-9]{0,15}))?)?)?")
+MAX_REVISION = 2**53-1
 REPORT_MODES = ("fictional", "synthetic-live", "linked-demo")
 SENTIMENTS = ("happy","neutral","unhappy")
 
@@ -330,28 +352,62 @@ class PortalHandler(LocalHandler):
         if not account:
             return
         username, properties = account
-        prop, item_id = match.groups()
+        prop, item_id, operation, before = match.groups()
         if prop not in properties:
             self.send(404, {"error": "Property unavailable"})
             return
         try:
+            inbox = self.server.inbox
+            if operation == "history":
+                if before and int(before) > MAX_REVISION:
+                    self.send(400, {"error": "Invalid history cursor"})
+                    return
+                result = inbox.history(prop, item_id, before)
+                if result is None:
+                    self.send(404, {"error": "Feedback unavailable"})
+                else:
+                    self.send(200, {"property_id": prop, "id": item_id, **result})
+                return
             if data is None:
-                self.send(200, {"property_id": prop, "rows": self.server.inbox.entries(prop)})
+                listing = {"property_id": prop, "rows": inbox.entries(prop)}
+                if inbox.storage_mode == "postgres":
+                    listing["assignable_staff"] = self.server.accounts.staff_for(prop)
+                self.send(200, listing)
                 return
-            if (set(data) != {"status", "revision"} or data["status"] not in STATUSES
-                    or type(data["revision"]) is not int or not 0 <= data["revision"] <= 2**53-1):
-                self.send(400, {"error": "Invalid follow-up status or revision"})
-                return
-            result = self.server.inbox.update_status(prop, item_id, data["revision"], data["status"], username)
+            result = self.write_inbox(inbox, prop, item_id, operation, data, username)
         except (sqlite3.Error, OSError, ValueError, subprocess.SubprocessError):
             self.send(503, {"error": "Feedback inbox unavailable"})
             return
-        if result == "missing":
+        if result == "invalid":
+            self.send(400, {"error": "Choose a valid status or active staff member for this property."})
+        elif result == "unavailable":
+            self.send(404, {"error": "Property unavailable"})
+        elif result == "missing":
             self.send(404, {"error": "Feedback unavailable"})
         elif result == "conflict":
             self.send(409, {"error": "Feedback changed. Refresh the inbox before editing again."})
         else:
             self.send(200, {"status": "saved"})
+
+    def write_inbox(self, inbox, prop, item_id, operation, data, username):
+        revision = data.get("revision")
+        if type(revision) is not int or not 0 <= revision <= MAX_REVISION:
+            return "invalid"
+        if operation != "assignment":
+            if set(data) != {"status", "revision"} or data["status"] not in STATUSES:
+                return "invalid"
+            return inbox.update_status(prop, item_id, revision, data["status"], username)
+        if set(data) != {"assignee", "revision"}:
+            return "invalid"
+        assignee = data["assignee"]
+        if assignee is not None and (not isinstance(assignee, str) or not USERNAME.fullmatch(assignee)):
+            return "invalid"
+        with self.server.accounts.assignment_staff(prop) as eligible:
+            if username not in eligible:
+                return "unavailable"
+            if assignee is not None and assignee not in eligible:
+                return "invalid"
+            return inbox.assign(prop, item_id, revision, assignee, username)
 
     def do_GET(self):
         if not self.local():return
@@ -361,7 +417,7 @@ class PortalHandler(LocalHandler):
             return
         inbox = getattr(self.server, "inbox", None)
         inbox_route = SCOPED_INBOX.fullmatch(self.path) if inbox is not None else None
-        if inbox_route and inbox_route[2] is None:
+        if inbox_route and (inbox_route[2] is None or (inbox_route[3] == "history" and inbox.storage_mode == "postgres")):
             self.inbox_request(inbox_route)
             return
         scoped = SCOPED_ANALYTICS.fullmatch(self.path)
@@ -406,8 +462,11 @@ class PortalHandler(LocalHandler):
 
     def do_POST(self):
         if not self.local():return
-        inbox_route = SCOPED_INBOX.fullmatch(self.path) if getattr(self.server, "inbox", None) is not None else None
-        if inbox_route and inbox_route[2] is None:
+        inbox = getattr(self.server, "inbox", None)
+        inbox_route = SCOPED_INBOX.fullmatch(self.path) if inbox is not None else None
+        if inbox_route and (inbox_route[2] is None or inbox_route[4] is not None
+                           or (inbox_route[3] is not None and (inbox_route[3] != "assignment"
+                                                             or inbox.storage_mode != "postgres"))):
             inbox_route = None
         if self.path not in ("/api/login","/api/logout") and inbox_route is None:
             self.send(404,{"error":"Not found"});return

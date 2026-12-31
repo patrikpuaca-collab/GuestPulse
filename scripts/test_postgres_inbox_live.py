@@ -54,6 +54,21 @@ def entries(port, prop, cookie):
     return {row["id"]: row for row in data["rows"]}
 
 
+def staff(port, prop, cookie):
+    status, body, _ = request(port, inbox_path(prop), cookie=cookie)
+    assert status == 200
+    return json.loads(body)["assignable_staff"]
+
+
+def history(port, prop, item_id, cookie, before=None):
+    query = f"?before={before}" if before is not None else ""
+    status, body, headers = request(port, inbox_path(prop) + "/" + item_id + "/history" + query, cookie=cookie)
+    result = json.loads(body)
+    assert status == 200 and result["id"] == item_id and result["property_id"] == prop
+    assert headers["Cache-Control"] == "no-store"
+    return result["rows"]
+
+
 def seed(prop):
     event_id = "inbox-ci-" + uuid.uuid4().hex
     data = dict(property_id=prop, event_id=event_id, rating=4, feedback_text="Fictional inbox fixture",
@@ -77,9 +92,15 @@ def database_permissions(own_id, foreign_id, excluded_id):
     for item in (foreign_id, excluded_id):
         assert psql("SELECT guestpulse.inbox_update(:'item', 0, 'resolved', 'villa_staff');",
                     user=role, item=item).stdout.strip() == "missing"
+        assert psql("SELECT guestpulse.inbox_assign(:'item', 0, 'villa_staff', 'villa_staff');",
+                    user=role, item=item).stdout.strip() == "missing"
+        assert psql("SELECT guestpulse.inbox_status_history(:'item', NULL);",
+                    user=role, item=item).stdout.strip() == "null"
     for statement, user in (
         ("SELECT guest_email FROM guestpulse.events;", role),
         ("UPDATE guestpulse.feedback_follow_up SET status='resolved';", role),
+        ("SELECT changed_by FROM guestpulse.feedback_status_history;", role),
+        ("DELETE FROM guestpulse.feedback_status_history;", role),
         ("SET ROLE " + ROLES[SECONDARY] + ";", role),
         ("SELECT guestpulse.inbox_entries();", "guestpulse_app"),
     ):
@@ -105,7 +126,8 @@ def check():
         RETURNING replace(inbox_id::text, '-', '');""", key=uuid.uuid4().hex, prop=PRIMARY).stdout.strip()
 
     # Reapplying the additive migration on an existing volume preserves IDs.
-    psql((ROOT / "sql" / "003_synthetic_feedback_follow_up.sql").read_text(encoding="utf-8"))
+    for migration in ("003_synthetic_feedback_follow_up.sql", "004_synthetic_inbox_assignment_history.sql"):
+        psql((ROOT / "sql" / migration).read_text(encoding="utf-8"))
     database_permissions(own_id, foreign_id, excluded_id)
 
     passwords = {name: secrets.token_urlsafe(24) for name in ("villa_staff", "lavanda_staff")}
@@ -114,9 +136,13 @@ def check():
         accounts = portal.Accounts(account_path, create=True)
         for username, prop in zip(passwords, (PRIMARY, SECONDARY)):
             accounts.create(username, prop, passwords[username])
+        accounts.create("disabled_staff", PRIMARY, secrets.token_urlsafe(24))
+        accounts.disable("disabled_staff")
         item = inbox_path(PRIMARY) + "/" + own_id
+        assignment = item + "/assignment"
         with running(portal.PortalServer(("127.0.0.1", 0), accounts, live=True)) as port:
             assert request(port, inbox_path(PRIMARY))[0] == 401
+            assert request(port, item + "/history")[0] == 401
             villa = login(port, "villa_staff", passwords)
             lavanda = login(port, "lavanda_staff", passwords)
             identity = json.loads(request(port, "/api/me", cookie=villa)[1])
@@ -151,18 +177,50 @@ def check():
             assert request(port, item, {"status": saved["status"], "revision": 1}, villa)[0] == 200
             assert entries(port, PRIMARY, villa)[own_id] == saved
             assert entries(port, SECONDARY, lavanda)[foreign_id] == foreign_row
+            status_history = history(port, PRIMARY, own_id, villa)
+            assert len(status_history) == 1
+            assert status_history[0] == dict(revision=1, previous_status="open", status=saved["status"],
+                                              changed_by="villa_staff", changed_at=saved["updated_at"])
+            assert request(port, item + "/history", cookie=lavanda)[0] == 404
+            assert request(port, inbox_path(PRIMARY) + "/" + foreign_id + "/history", cookie=villa)[0] == 404
+            assert request(port, assignment, {"assignee": "lavanda_staff", "revision": 1}, lavanda)[0] == 404
+            assert request(port, assignment, {"assignee": "villa_staff", "revision": 1}, villa,
+                           origin="https://invalid.example")[0] == 403
+            assert staff(port, PRIMARY, villa) == ["villa_staff"]
+            for unavailable in ("lavanda_staff", "disabled_staff", "unknown_staff"):
+                assert request(port, assignment, {"assignee": unavailable, "revision": 1}, villa)[0] == 400
+            accounts.update_property_access("lavanda_staff", PRIMARY, grant=True)
+            assert staff(port, PRIMARY, villa) == ["lavanda_staff", "villa_staff"]
+            assert request(port, assignment, {"assignee": "lavanda_staff", "revision": 1}, villa)[0] == 200
+            assert entries(port, PRIMARY, villa)[own_id]["assigned_to"] == "lavanda_staff"
+            accounts.update_property_access("lavanda_staff", PRIMARY, grant=False)
+            assert request(port, item + "/history", cookie=lavanda)[0] == 404
+            assert staff(port, PRIMARY, villa) == ["villa_staff"]
+            assert request(port, assignment, {"assignee": "lavanda_staff", "revision": 2}, villa)[0] == 400
+            assert request(port, item, {"status": "open", "revision": 1}, villa)[0] == 409
+            assert request(port, assignment, {"assignee": None, "revision": 2}, villa)[0] == 200
+            assert entries(port, PRIMARY, villa)[own_id]["assigned_to"] is None
+            assert request(port, assignment, {"assignee": "villa_staff", "revision": 3}, villa)[0] == 200
+            saved = entries(port, PRIMARY, villa)[own_id]
+            assert (saved["assigned_to"], saved["revision"]) == ("villa_staff", 4)
+            assert history(port, PRIMARY, own_id, villa) == status_history
 
         restart_postgres()
         with running(portal.PortalServer(("127.0.0.1", 0), portal.Accounts(account_path), live=True)) as port:
             assert request(port, inbox_path(PRIMARY), cookie=villa)[0] == 401
             villa = login(port, "villa_staff", passwords)
             assert entries(port, PRIMARY, villa)[own_id] == saved
-            assert request(port, item, {"status": "open", "revision": 1}, villa)[0] == 200
+            assert history(port, PRIMARY, own_id, villa) == status_history
+            assert request(port, item, {"status": "open", "revision": 4}, villa)[0] == 200
             reopened = entries(port, PRIMARY, villa)[own_id]
-            assert (reopened["status"], reopened["revision"]) == ("open", 2)
+            assert (reopened["status"], reopened["revision"], reopened["assigned_to"]) == ("open", 5, "villa_staff")
+            latest = history(port, PRIMARY, own_id, villa)
+            assert [change["revision"] for change in latest] == [5, 1]
+            assert latest[0]["previous_status"] == saved["status"] and latest[0]["status"] == "open"
+            assert history(port, PRIMARY, own_id, villa, before=5) == status_history
 
-    print("PASS PostgreSQL inbox: webhook rows, database and HTTP property isolation, concurrent edits, "
-          "revocation, and persistence after restarting PostgreSQL and the staff portal.")
+    print("PASS PostgreSQL inbox: database and HTTP property isolation, concurrent edits, eligible staff "
+          "assignment, revocation, and persistent assignment and status history after restart.")
 
 
 if __name__ == "__main__":
