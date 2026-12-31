@@ -1,6 +1,8 @@
 'use strict';
 const el=id=>document.getElementById(id);
 let snapshot=null, generation=0, currentUser=null, exporting=false;
+let inboxRows=[], inboxGeneration=0;
+const FOLLOW_UP=Object.freeze({open:'Open',in_progress:'In progress',resolved:'Resolved'});
 function node(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n}
 const MODE_LABELS=Object.freeze({'fictional':'Fictional example dataset','synthetic-live':'Local synthetic database','linked-demo':'Connected offline demo · Rating-only triage · Resets on restart'});
 function modeLabel(mode){return Object.hasOwn(MODE_LABELS,mode)?MODE_LABELS[mode]:null}
@@ -16,7 +18,7 @@ function clearAnalytics(){
  updateExport();
 }
 function propertyPath(user,path){return '/api/properties/'+encodeURIComponent(user.property_id)+path}
-function showSignIn(message=''){generation++;snapshot=null;currentUser=null;el('dashboard').hidden=true;el('signin').hidden=false;el('boot').hidden=true;el('login-status').textContent=message;for(const id of ['metrics','ratings','sentiment','daily'])el(id).replaceChildren();el('property-name').textContent='';el('identity').textContent='';el('notice').textContent='';el('export-status').textContent='';el('refresh').disabled=false;updateExport()}
+function showSignIn(message=''){generation++;snapshot=null;currentUser=null;clearInbox();el('inbox').hidden=true;el('dashboard').hidden=true;el('signin').hidden=false;el('boot').hidden=true;el('login-status').textContent=message;for(const id of ['metrics','ratings','sentiment','daily'])el(id).replaceChildren();el('property-name').textContent='';el('identity').textContent='';el('notice').textContent='';el('export-status').textContent='';el('refresh').disabled=false;updateExport()}
 async function api(path,body){
  const options={cache:'no-store',signal:AbortSignal.timeout(20000)};
  if(body!==undefined){options.method='POST';options.headers={'Content-Type':'application/json'};options.body=JSON.stringify(body)}
@@ -38,7 +40,9 @@ async function initialize(){
   picker.hidden=el('property-label').hidden=user.properties.length<2;
   el('signin').hidden=true;el('dashboard').hidden=false;el('boot').hidden=true;
   el('property-name').textContent=user.property_name;el('identity').textContent='Signed in as '+user.username;
-  await refresh();
+  el('inbox').hidden=!user.inbox;
+  el('inbox-storage').textContent=user.inbox==='persistent'?'Saved locally between demo sessions.':'Feedback and status clear when this demo stops.';
+  await Promise.all([refresh(),refreshInbox()]);
  }
  catch(e){showSignIn(e.status===401?'':e.message)}
 }
@@ -48,7 +52,9 @@ el('property').addEventListener('change',()=>{
  currentUser={...currentUser,property_id:chosen.id,property_name:chosen.name};
  el('property-name').textContent=chosen.name;
  clearAnalytics();
+ clearInbox();
  refresh();
+ refreshInbox();
 });
 el('login').addEventListener('submit',async e=>{
  e.preventDefault();const button=el('login-button');button.disabled=true;el('login-status').textContent='Signing in…';
@@ -67,6 +73,78 @@ async function refresh(){
  try{const data=await api(propertyPath(currentUser,'/summary'));if(ticket!==generation)return;if(!matchesScope(data,currentUser))throw Error('Unexpected analytics source or property');snapshot=data;render()}
  catch(e){if(ticket!==generation)return;if(e.status===401)showSignIn('Session expired. Sign in again.');else{clearAnalytics();el('notice').textContent=e.status===404?'Property unavailable. Reload to update your property list.':e.message}}
  finally{if(ticket===generation){el('refresh').disabled=false;updateExport()}}
+}
+function clearInbox(){
+ inboxGeneration++;
+ inboxRows=[];
+ el('inbox-items').replaceChildren();
+ el('inbox-message').textContent='';
+ el('inbox-empty').hidden=true;
+}
+function renderInbox(){
+ const filter=el('inbox-filter').value;
+ const rows=inboxRows.filter(row=>!filter||row.status===filter);
+ el('inbox-empty').hidden=!inboxRows.length||!!rows.length;
+ el('inbox-items').replaceChildren(...rows.map(row=>{
+  const entry=node('li',undefined,'inbox-entry');
+  const details=node('div');
+  const rating=node('strong',row.rating+' / 5');
+  const date=new Date(row.received_at).toLocaleString();
+  details.append(rating,node('p',date+' · '+row.language.toUpperCase()+(row.rating<=2?' · Flagged for follow-up':'')));
+  if(row.updated_at)details.append(node('p','Updated by '+row.updated_by+' · '+new Date(row.updated_at).toLocaleString()));
+  const form=node('form',undefined,'inbox-action');
+  const status=node('select');
+  status.setAttribute('aria-label','Status for '+date+', '+row.rating+' out of 5');
+  for(const [value,label] of Object.entries(FOLLOW_UP)){
+   const option=node('option',label);
+   option.value=value;
+   status.append(option);
+  }
+  status.value=row.status;
+  const save=node('button','Save status','outline');
+  save.type='submit';save.disabled=true;
+  status.addEventListener('change',()=>{save.disabled=status.value===row.status});
+  form.addEventListener('submit',async event=>{
+   event.preventDefault();
+   if(save.disabled)return;
+   const user=currentUser;
+   save.disabled=true;status.disabled=true;
+   try{
+    await api(propertyPath(user,'/inbox/'+row.id),{status:status.value,revision:row.revision});
+    if(currentUser===user)await refreshInbox('Status saved.');
+   }catch(error){
+    if(currentUser!==user)return;
+    if(error.status===401)showSignIn('Session expired. Sign in again.');
+    else if(error.status===404||error.status===409)await refreshInbox(error.message);
+    else{el('inbox-message').textContent=error.message;status.disabled=false;save.disabled=false}
+   }
+  });
+  form.append(status,save);
+  entry.append(details,form);
+  return entry;
+ }));
+}
+async function refreshInbox(message=''){
+ const user=currentUser;
+ if(!user?.inbox)return;
+ const ticket=++inboxGeneration;
+ el('inbox-message').textContent='Loading feedback…';
+ try{
+  const data=await api(propertyPath(user,'/inbox'));
+  if(currentUser!==user||ticket!==inboxGeneration)return;
+  if(data.property_id!==user.property_id||!Array.isArray(data.rows)||
+     !data.rows.every(row=>row.property_id===user.property_id&&/^[a-f0-9]{32}$/.test(row.id)&&Object.hasOwn(FOLLOW_UP,row.status))){
+   throw Error('Unexpected feedback inbox response');
+  }
+  inboxRows=data.rows;
+  renderInbox();
+  el('inbox-message').textContent=message||(!inboxRows.length?'No feedback yet. Submit a fictional rating to try the inbox.':'');
+ }catch(error){
+  if(currentUser!==user||ticket!==inboxGeneration)return;
+  if(error.status===401){showSignIn('Session expired. Sign in again.');return}
+  clearInbox();
+  el('inbox-message').textContent=error.message;
+ }
 }
 async function exportCSV(){
  if(el('export').disabled)return;
@@ -123,8 +201,9 @@ function render(){
  const comparison=comparisonForMode(snapshot.rows,snapshot.as_of,Number(el('range').value),snapshot.mode);
  const {start:first,current,previous}=comparison,rows=current.rows,total=current.total,avg=current.average;
  const sum=(pred=()=>true)=>rows.reduce((n,r)=>n+(pred(r)?r.count:0),0);
- const periodLabel=snapshot.mode==='linked-demo'?' · History begins at launch; previous-period comparison unavailable':previous?' · Compared with '+comparison.previousStart+' to '+comparison.previousEnd+' UTC':' · Previous period unavailable (90-day data window)';
- el('notice').textContent=modeLabel(snapshot.mode)+' · '+first+' to '+snapshot.as_of+' UTC'+periodLabel+' · Today may be partial';
+ const periodLabel=snapshot.mode==='linked-demo'?' · Previous-period comparison unavailable':previous?' · Compared with '+comparison.previousStart+' to '+comparison.previousEnd+' UTC':' · Previous period unavailable (90-day data window)';
+ const sourceLabel=currentUser?.inbox==='persistent'?'Connected offline demo · Rating-only triage · Saved between sessions':modeLabel(snapshot.mode);
+ el('notice').textContent=sourceLabel+' · '+first+' to '+snapshot.as_of+' UTC'+periodLabel+' · Today may be partial';
  el('metrics').replaceChildren(...[
   ['Feedback',total,current.total,previous?.total,0],
   ['Average rating',avg===null?'—':avg.toFixed(2)+' / 5',avg,previous?.average,2],
@@ -138,4 +217,8 @@ function render(){
  el('daily').replaceChildren(...[...days].sort((a,b)=>b[0].localeCompare(a[0])).slice(0,14).map(([day,a])=>{const tr=node('tr');for(const v of [day,a[0],(a[1]/a[0]).toFixed(2),a[2]])tr.append(node('td',v));return tr}));
  if(!days.size){const tr=node('tr'),td=node('td','No feedback in this period');td.colSpan=4;tr.append(td);el('daily').append(tr)}
 }
-el('export').addEventListener('click',exportCSV);el('refresh').addEventListener('click',refresh);el('range').addEventListener('change',render);initialize();
+el('inbox-filter').addEventListener('change',renderInbox);
+el('export').addEventListener('click',exportCSV);
+el('refresh').addEventListener('click',()=>{refresh();refreshInbox()});
+el('range').addEventListener('change',render);
+initialize();

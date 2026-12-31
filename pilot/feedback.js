@@ -19,7 +19,7 @@ const COPY = {
   uncertain:'Outcome unknown. Retry the identical submission; this preserves its event ID.',
   createError:'Unable to start a submission. Reload the local preview and try again.',
   demoDone:'Demo complete. Nothing was stored or sent.', liveDone:'Test accepted by the local workflow. Thank you!',
-  linked:'Connected demo — aggregate counts stay in memory until restart. No email is sent.', linkedDone:'Test counted in the local staff dashboard. Thank you!', linkedFull:'Demo is full. Restart the local preview before submitting again.',
+  linked:'Connected demo — ratings appear in the local staff inbox. No email is sent.', linkedDone:'Test counted in the local staff dashboard. Thank you!', linkedFull:'This demo has reached its feedback limit.',
   restart:'Start a new test'
  },
  hr: {
@@ -40,7 +40,7 @@ const COPY = {
   uncertain:'Ishod nije poznat. Ponovite isto slanje kako bi se zadržao ID događaja.',
   createError:'Slanje nije moguće započeti. Ponovno učitajte lokalni pregled i pokušajte ponovno.',
   demoDone:'Demo dovršen. Ništa nije pohranjeno ni poslano.', liveDone:'Lokalni tijek rada prihvatio je test. Hvala!',
-  linked:'Povezani demo — zbirni podaci ostaju u memoriji do ponovnog pokretanja. E-pošta se ne šalje.', linkedDone:'Test je uračunat u lokalnu nadzornu ploču osoblja. Hvala!', linkedFull:'Demo je popunjen. Ponovno pokrenite lokalni pregled prije slanja.',
+  linked:'Povezani demo — ocjene su vidljive u lokalnom pretincu za osoblje. E-pošta se ne šalje.', linkedDone:'Test je uračunat u lokalnu nadzornu ploču osoblja. Hvala!', linkedFull:'Demo je dosegnuo ograničenje broja povratnih informacija.',
   restart:'Pokreni novi test'
  },
  de: {
@@ -61,7 +61,7 @@ const COPY = {
   uncertain:'Ergebnis unbekannt. Senden Sie dieselbe Eingabe erneut; ihre Ereignis-ID bleibt erhalten.',
   createError:'Die Übermittlung konnte nicht gestartet werden. Laden Sie die lokale Vorschau neu und versuchen Sie es erneut.',
   demoDone:'Demo abgeschlossen. Nichts wurde gespeichert oder gesendet.', liveDone:'Der lokale Workflow hat den Test angenommen. Vielen Dank!',
-  linked:'Verbundene Demo — aggregierte Daten bleiben bis zum Neustart im Speicher. Keine E-Mail wird gesendet.', linkedDone:'Der Test wurde im lokalen Personal-Dashboard gezählt. Vielen Dank!', linkedFull:'Die Demo ist voll. Starten Sie die lokale Vorschau neu.',
+  linked:'Verbundene Demo — Bewertungen erscheinen im lokalen Posteingang für das Personal. Es werden keine E-Mails gesendet.', linkedDone:'Der Test wurde im lokalen Personal-Dashboard gezählt. Vielen Dank!', linkedFull:'Die Demo hat die Höchstzahl an Rückmeldungen erreicht.',
   restart:'Neuen Test starten'
  },
  it: {
@@ -82,7 +82,7 @@ const COPY = {
   uncertain:'Esito sconosciuto. Riprova lo stesso invio per conservare l’ID evento.',
   createError:'Impossibile iniziare l’invio. Ricarica l’anteprima locale e riprova.',
   demoDone:'Demo completata. Nessun dato è stato salvato o inviato.', liveDone:'Il flusso di lavoro locale ha accettato il test. Grazie!',
-  linked:'Demo collegata — i dati aggregati restano in memoria fino al riavvio. Nessuna email viene inviata.', linkedDone:'Test conteggiato nel pannello locale del personale. Grazie!', linkedFull:'La demo è piena. Riavvia l’anteprima locale.',
+  linked:'Demo collegata — le valutazioni appaiono nella casella locale del personale. Non vengono inviate email.', linkedDone:'Test conteggiato nel pannello locale del personale. Grazie!', linkedFull:'La demo ha raggiunto il limite di feedback.',
   restart:'Avvia un nuovo test'
  },
  es: {
@@ -103,7 +103,7 @@ const COPY = {
   uncertain:'Resultado desconocido. Reintenta el mismo envío para conservar su ID de evento.',
   createError:'No se pudo iniciar el envío. Recarga la vista previa local y vuelve a intentarlo.',
   demoDone:'Demo completada. No se guardó ni envió nada.', liveDone:'El flujo de trabajo local aceptó la prueba. ¡Gracias!',
-  linked:'Demo conectada — los datos agregados permanecen en memoria hasta reiniciar. No se envían correos.', linkedDone:'Prueba contabilizada en el panel local del personal. ¡Gracias!', linkedFull:'La demo está llena. Reinicia la vista previa local.',
+  linked:'Demo conectada — las valoraciones aparecen en el buzón local del personal. No se envían correos.', linkedDone:'Prueba contabilizada en el panel local del personal. ¡Gracias!', linkedFull:'La demo ha alcanzado el límite de comentarios.',
   restart:'Iniciar una nueva prueba'
  },
  ja: {
@@ -124,7 +124,7 @@ const COPY = {
   uncertain:'送信結果が不明です。同じ内容で再送信するとイベント ID が維持されます。',
   createError:'送信を開始できませんでした。ローカルプレビューを再読み込みして、もう一度お試しください。',
   demoDone:'デモが完了しました。保存・送信は行われていません。', liveDone:'ローカルのワークフローがテストを受け付けました。ありがとうございます！',
-  linked:'連携デモ — 集計データは再起動までメモリに保持されます。メールは送信されません。', linkedDone:'テスト結果がローカルのスタッフ画面に集計されました。ありがとうございます！', linkedFull:'デモの上限に達しました。ローカルプレビューを再起動してください。',
+  linked:'連携デモ — 評価はローカルのスタッフ用受信箱に表示されます。メールは送信されません。', linkedDone:'テスト結果がローカルのスタッフ画面に集計されました。ありがとうございます！', linkedFull:'デモで受け付けられるフィードバックの上限に達しました。',
   restart:'新しいテストを開始'
  }
 };

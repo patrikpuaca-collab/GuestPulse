@@ -77,13 +77,14 @@ unauthenticated aggregate endpoints. The portal is a separate server on
 
 ## Understand the analytics source
 
-The standalone portal labels its generated example dataset as `fictional`; the
-disposable database mode is `synthetic-live`. The [connected offline demo](../pilot/README.md)
-uses `linked-demo`, a temporary in-memory rating-only dataset that starts empty and
-resets on restart. Previous-period comparisons are disabled for that source because
-historical zeroes are not evidence of a change in real hotel feedback. The staff
-browser checks the source and assigned property before displaying a summary or
-downloading a report.
+The standalone portal labels its generated example dataset as `fictional`. The
+disposable PostgreSQL aggregate mode is `synthetic-live`. The [connected offline
+demo](../pilot/README.md) uses `linked-demo` and adds a property-scoped feedback
+inbox. It uses SQLite for ratings and status edits, with optional persistence
+across launches. Each inbox read and status change checks current property
+assignments. A revision check prevents concurrent editors from overwriting one
+another's changes. Comments and email addresses are discarded. The linked demo
+suppresses previous-period comparisons.
 
 ## Download a CSV report
 

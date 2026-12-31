@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: python3 tests/validate_guestpulse.py
       - run: node tests/validate_offline.cjs
-      - name: Verify connected offline guest-to-staff preview
+      - name: Verify connected preview and persistent feedback inbox
         run: |
           python3 pilot/demo.py --check
           python3 -m unittest discover -s pilot -p 'test_demo.py' -v

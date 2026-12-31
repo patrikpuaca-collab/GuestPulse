@@ -18,22 +18,30 @@ Choose a temporary 14–128 character password when prompted. Open the printed
 
 1. Submit fictional feedback using the guest form (six interface languages).
 2. Sign in to the local staff portal as `demo_staff` with that password.
-3. Refresh the dashboard and export a property-scoped aggregate CSV.
+3. Refresh the staff portal, change a rating's follow-up status in **Feedback inbox**, and export an aggregate CSV.
 
-The interactive demo starts empty, counts each property/event ID once, and retains aggregate counts and hashed event IDs only in process memory (up to 1,000 unique events). It does not retain comments or email or send any messages. Triage is rating-only, not the live n8n keyword/urgent logic. Stop with Ctrl+C; restart clears the aggregate store. Both servers are loopback-only.
+The demo counts each property/event ID once. Data clears on normal exit by default.
+Pass `--inbox-directory` with a private directory outside the repository to keep
+ratings and follow-up status across restarts. The inbox accepts up to 1,000 fictional
+submissions and discards comments and email addresses. Both servers bind to loopback.
+See the [inbox walkthrough](pilot/README.md#keep-the-inbox-across-restarts).
 
 ## Development components
 
 | Component | What it provides |
 | --- | --- |
 | [Guest form and QR pilot](pilot/README.md) | Six-language form, opt-in choices, safe synthetic gateway and printable test QR |
-| [Local staff portal](dashboard/PORTAL.md) | Password-protected local accounts, property-scoped aggregates, CSV and session revocation |
+| [Local staff portal](dashboard/PORTAL.md) | Password-protected local accounts, property-scoped demo inbox, aggregates, CSV and session revocation |
 | [Hotel dashboard and review assistant](dashboard/README.md) | Fictional or local synthetic analytics, monthly reports and human-reviewed multilingual drafts |
 | [Production readiness](pilot/DEPLOYMENT.md) | Explicit constraints, security preflight and launch gates |
 | [Development backlog](BACKLOG.md) | Audit findings, prioritized pilot work and acceptance checks |
 | [Original audit and historical tests](TEST_RESULTS.md) | Packaging baseline and early regression evidence; see newer CI results below |
 
 ## Verified development evidence (29–30 December 2026)
+
+Both [development checks](https://github.com/patrikpuaca-collab/GuestPulse/actions/runs/52839957935)
+and [authenticated integration](https://github.com/patrikpuaca-collab/GuestPulse/actions/runs/52839957832)
+passed at commit `d73ac22`, before the SQLite inbox change.
 
 Both GitHub Actions runs for commit [`25b5d303`](https://github.com/patrikpuaca-collab/GuestPulse/commit/25b5d3033abb837fe118af4f091ecf81884dc26b) completed successfully:
 

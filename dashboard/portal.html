@@ -8,6 +8,22 @@
 <section id="dashboard" hidden><div class="hero"><div><p class="eyebrow">YOUR PROPERTY</p><h1 id="property-name"></h1><p id="identity"></p></div><button id="logout" class="outline" type="button">Sign out</button></div><div class="notice" role="status" id="notice"></div>
 <div class="toolbar"><label id="property-label" for="property" hidden>Property</label><select id="property" hidden></select><label for="range">Date range</label><select id="range"><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option></select><button id="refresh" class="outline" type="button">Refresh</button><button id="export" class="outline" type="button" disabled>Export CSV</button></div><p id="export-status" role="status"></p>
 <div id="metrics" class="metrics"></div>
+<section class="panel inbox" id="inbox" aria-labelledby="inbox-title" hidden>
+  <h2 id="inbox-title">Feedback inbox</h2>
+  <p id="inbox-storage"></p>
+  <div class="toolbar">
+    <label for="inbox-filter">Follow-up status</label>
+    <select id="inbox-filter">
+      <option value="">All statuses</option>
+      <option value="open">Open</option>
+      <option value="in_progress">In progress</option>
+      <option value="resolved">Resolved</option>
+    </select>
+  </div>
+  <p id="inbox-message" role="status"></p>
+  <p id="inbox-empty" hidden>No feedback matches this status.</p>
+  <ul id="inbox-items" class="inbox-items"></ul>
+</section>
 <div class="columns"><article class="panel"><h2>Rating distribution</h2><p>Feedback counts by overall rating</p><div id="ratings" class="bars"></div></article><article class="panel"><h2>Sentiment</h2><p>Stored feedback classification</p><div id="sentiment" class="bars"></div></article></div>
 <article class="panel"><h2>Recent daily activity</h2><div class="table-wrap"><table><thead><tr><th>Date (UTC)</th><th>Feedback</th><th>Average rating</th><th>Urgent</th></tr></thead><tbody id="daily"></tbody></table></div></article>
 </section>

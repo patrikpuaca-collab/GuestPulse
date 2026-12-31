@@ -1,7 +1,8 @@
 # GuestPulse Sprint 9 — local QR feedback pilot
 
 **Development only.** Fictional properties, fictional feedback, no public hosting,
-no real guest emails. The standalone form demo validates requests without storage or sending; the connected offline preview retains only aggregates in memory.
+no real guest emails. The standalone form demo validates requests. The connected
+offline preview also records fictional ratings in a local inbox.
 
 ## Quick offline hotel demo (no Docker required)
 
@@ -13,7 +14,7 @@ python pilot/demo.py --property villa_adriatic_01
 ```
 
 The check uses temporary loopback ports and exercises 20 rating/consent combinations,
-duplicate suppression, staff authentication, property scope, private 7/30/90-day CSV
+duplicate suppression, staff authentication, property-scoped inbox, private 7/30/90-day CSV
 exports and session revocation. The interactive command prompts privately for a temporary password
 and starts both the guest form and staff portal in one terminal. Open the printed
 product demo URL for the landing page and walkthrough, or use the printed direct
@@ -21,22 +22,34 @@ links. Sign in as `demo_staff` with that password. Choose any fictional
 property listed in `properties.json`; use `--guest-port` and `--staff-port` if needed.
 
 Submit a fictional rating on the guest form, then click Refresh in the staff
-portal. The dashboard starts empty and counts accepted feedback for the selected
-property only. The dashboard identifies the connected offline source, explains that
-history resets at restart, and suppresses misleading previous-period comparisons.
-CSV exports use the same aggregate data and carry the distinct `linked-demo` mode
-in both their filenames and rows. The preview retains
-only property/date/rating counts, rating-derived sentiment and escalation,
-review eligibility and hashed event IDs in process memory; comment and email
-are not retained. Repeated property/event IDs are counted once. Review
-eligibility is based only on consent, regardless of rating. The preview uses
-simple rating-only triage (1–2 escalation, no urgent keyword detection);
-it does not simulate the full n8n processing or email delivery. The store
-accepts up to 1,000 unique events per launch; restart to clear it.
+portal. The inbox shows rating, submission time, language and follow-up status for
+the signed-in property's submissions. Choose **Open**, **In progress**, or
+**Resolved** and select **Save status**. Use **Follow-up status** to filter the
+list. Each change records the demo staff username and time. If another tab
+saves first, the portal shows the latest state before you try again.
+
+The preview stores only structured submission and follow-up fields. It discards
+comments and email addresses, and counts a repeated property/event ID once.
+Ratings 1–2 are flagged for follow-up. Review eligibility depends on consent
+for every rating. CSV exports remain aggregate-only and use the `linked-demo`
+source label.
+
+### Keep the inbox across restarts
+
+```powershell
+python pilot/demo.py --property villa_adriatic_01 --inbox-directory ../guestpulse-demo-data
+```
+
+Use the same directory and property at the next launch, then choose a new
+temporary password. The inbox keeps entries and status in `inbox.sqlite3`.
+The 1,000-submission limit applies to the whole store. Start with a new private
+directory for another dataset. The directory must be outside the repository.
+On Unix use a directory accessible only to your account (mode 0700). On Windows
+restrict the directory with OS permissions.
 
 **No real hotel data, external API, mail service, PostgreSQL or n8n.** The
-launcher creates an isolated account store outside the repository and normally
-removes it when stopped with Ctrl+C. A forced process termination can leave
+launcher removes the temporary account store and, by default, the inbox when
+stopped with Ctrl+C. A forced process termination can leave
 a temporary directory; delete only the matching `guestpulse-demo-*` directory
 after verifying the process has stopped. On Windows, use a private OS account/temp
 directory. The loopback applications are not public services. For genuine

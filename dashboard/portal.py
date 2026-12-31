@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parent
 PROJECT = ROOT.parent
 sys.path.insert(0, str(PROJECT))
 from pilot.server import BoundedServer, RateBudget, Handler as LocalHandler, strict_json
+from pilot.inbox import STATUSES
 
 PROPERTIES = json.loads((PROJECT/"pilot"/"properties.json").read_text(encoding="utf-8"))
 DEFAULT_ACCOUNTS = Path.home()/".guestpulse"/"portal"/"accounts.sqlite3"
@@ -205,6 +206,7 @@ def live_rows(prop):
 
 REPORT_PATHS = {f"/api/report.csv?days={days}":days for days in (7,30,90)}
 SCOPED_ANALYTICS = re.compile(r"/api/properties/([A-Za-z0-9_-]{1,64})(/summary|/report\.csv\?days=(?:7|30|90))")
+SCOPED_INBOX = re.compile(r"/api/properties/([A-Za-z0-9_-]{1,64})/inbox(?:/([a-f0-9]{32}))?")
 REPORT_MODES = ("fictional", "synthetic-live", "linked-demo")
 SENTIMENTS = ("happy","neutral","unhappy")
 
@@ -321,11 +323,44 @@ class PortalHandler(LocalHandler):
             self.send(401,{"error":"Sign in required"})
         return account
 
+    def inbox_request(self, match, data=None):
+        account = self.require_account()
+        if not account:
+            return
+        username, properties = account
+        prop, item_id = match.groups()
+        if prop not in properties:
+            self.send(404, {"error": "Property unavailable"})
+            return
+        try:
+            if data is None:
+                self.send(200, {"property_id": prop, "rows": self.server.inbox.entries(prop)})
+                return
+            if (set(data) != {"status", "revision"} or data["status"] not in STATUSES
+                    or type(data["revision"]) is not int or not 0 <= data["revision"] <= 2**53-1):
+                self.send(400, {"error": "Invalid follow-up status or revision"})
+                return
+            result = self.server.inbox.update_status(prop, item_id, data["revision"], data["status"], username)
+        except (sqlite3.Error, OSError):
+            self.send(503, {"error": "Feedback inbox unavailable"})
+            return
+        if result == "missing":
+            self.send(404, {"error": "Feedback unavailable"})
+        elif result == "conflict":
+            self.send(409, {"error": "Feedback changed. Refresh the inbox before editing again."})
+        else:
+            self.send(200, {"status": "saved"})
+
     def do_GET(self):
         if not self.local():return
         if self.path in ASSETS:
             file,kind=ASSETS[self.path]
             self.send(200,(ROOT/file).read_bytes(),kind)
+            return
+        inbox = getattr(self.server, "inbox", None)
+        inbox_route = SCOPED_INBOX.fullmatch(self.path) if inbox is not None else None
+        if inbox_route and inbox_route[2] is None:
+            self.inbox_request(inbox_route)
             return
         scoped = SCOPED_ANALYTICS.fullmatch(self.path)
         route = "/api" + scoped[2] if scoped else self.path
@@ -339,8 +374,11 @@ class PortalHandler(LocalHandler):
             self.send(404, {"error":"Property unavailable"})
             return
         if route=="/api/me":
-            self.send(200,{"username":username,"property_id":prop,"property_name":PROPERTIES[prop]["name"],
-                           "mode":self.data_mode(),"properties":[{"id":p,"name":PROPERTIES[p]["name"]} for p in properties]})
+            identity = {"username":username,"property_id":prop,"property_name":PROPERTIES[prop]["name"],
+                        "mode":self.data_mode(),"properties":[{"id":p,"name":PROPERTIES[p]["name"]} for p in properties]}
+            if inbox is not None:
+                identity["inbox"] = "persistent" if inbox.persistent else "temporary"
+            self.send(200, identity)
             return
         try:
             snapshot=self.property_snapshot(prop)
@@ -350,7 +388,7 @@ class PortalHandler(LocalHandler):
                 self.send(200,body,"text/csv; charset=utf-8")
             else:
                 self.send(200,snapshot)
-        except (ValueError,OSError,subprocess.SubprocessError):
+        except (ValueError,OSError,sqlite3.Error,subprocess.SubprocessError):
             self.send(503,{"error":"Property analytics unavailable"})
 
     def read_body(self):
@@ -366,7 +404,10 @@ class PortalHandler(LocalHandler):
 
     def do_POST(self):
         if not self.local():return
-        if self.path not in ("/api/login","/api/logout"):
+        inbox_route = SCOPED_INBOX.fullmatch(self.path) if getattr(self.server, "inbox", None) is not None else None
+        if inbox_route and inbox_route[2] is None:
+            inbox_route = None
+        if self.path not in ("/api/login","/api/logout") and inbox_route is None:
             self.send(404,{"error":"Not found"});return
         if self.headers.get_all("Origin",[])!=["http://"+self.headers["Host"]]:
             self.send(403,{"error":"Same-origin POST only"});return
@@ -378,6 +419,9 @@ class PortalHandler(LocalHandler):
             data=self.read_body()
         except (ValueError,OSError):
             self.send(400,{"error":"Invalid request"});return
+        if inbox_route:
+            self.inbox_request(inbox_route, data)
+            return
         if self.path=="/api/logout":
             if data:
                 self.send(400,{"error":"Invalid request"});return
