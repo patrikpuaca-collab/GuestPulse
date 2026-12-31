@@ -55,5 +55,7 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$GUESTPULSE_DB_NAM
   -f /opt/guestpulse-sql/005_synthetic_complaint_outbox.sql
 psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$GUESTPULSE_DB_NAME" \
   -f /opt/guestpulse-sql/006_synthetic_complaint_operator.sql
+psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$GUESTPULSE_DB_NAME" \
+  -f /opt/guestpulse-sql/007_synthetic_complaint_operator_alerts.sql
 
 echo "GuestPulse DB initialization completed (isolated n8n + guestpulse databases)."

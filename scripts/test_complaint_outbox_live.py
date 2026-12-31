@@ -36,9 +36,9 @@ def sql(statement, **variables):
                                    encoding="utf-8", timeout=15).strip()
 
 
-def run_worker(*args):
+def run_worker(*args, mode="--once"):
     subprocess.run([sys.executable, str(worker.ROOT / "scripts" / "complaint_worker.py"),
-                    "--synthetic", "--once", *map(str, args)], check=True, timeout=30)
+                    "--synthetic", mode, *map(str, args)], check=True, timeout=60)
 
 
 def submit(event):
@@ -169,6 +169,97 @@ def operator_check(exhausted, ambiguous):
             assert request(port, root, cookie=operator)[0] == 403
     print("PASS complaint operator: explicit property grant, scoped issue list, safe concurrent requeue, "
           "uncertain/interrupted holds, retry audit, single Mailpit capture and active-session revocation.")
+    return foreign
+
+
+def operator_alerts(complaint):
+    return json.loads(sql("""SELECT COALESCE(jsonb_agg(to_jsonb(filtered) ORDER BY delivery_cycle), '[]'::jsonb)
+        FROM (SELECT job_id, delivery_cycle, incident_state, state, attempts, last_error,
+            available_at <= clock_timestamp() AS due FROM guestpulse.complaint_operator_alerts
+            WHERE complaint_job_id=:'job'::uuid) AS filtered;""", job=complaint))
+
+
+def capture_alert(alert):
+    return worker.mailpit_matches(alert, API_PORT)
+
+
+def exhaust_complaint(smtp_port):
+    _, complaint = enqueue()
+    sql("UPDATE guestpulse.complaint_outbox SET attempts=4 WHERE job_id=:'job'::uuid;", job=complaint)
+    run_worker("--smtp-port", smtp_port)
+    assert state(complaint)["state"] == "failed"
+    return complaint
+
+
+def verify_operator_alerts(confirmed, ambiguous, manual_failure):
+    run_worker("--alerts-only", mode="--drain")
+    cases = ((confirmed, ("failed",)), (ambiguous, ("uncertain",)), (manual_failure, ("failed", "failed")))
+    for complaint, expected in cases:
+        rows = operator_alerts(complaint)
+        assert [row["incident_state"] for row in rows] == list(expected)
+        assert [row["delivery_cycle"] for row in rows] == list(range(len(expected)))
+        for row in rows:
+            assert row["state"] == "sent"
+            captures = capture_alert(row)
+            assert len(captures) == 1
+            prop = "marina_boutique" if complaint == manual_failure else PROPERTY
+            assert captures[0]["To"][0]["Address"] == f"operator+{prop}@example.invalid"
+            url = f"http://127.0.0.1:{API_PORT}/api/v1/message/{captures[0]['ID']}"
+            with urllib.request.urlopen(url, timeout=5) as response:
+                body = json.load(response)["Text"]
+            assert f"Complaint delivery: {row['incident_state']}" in body
+            assert worker.message_id({"job_id": complaint}) in body
+            assert "complaint-test@example.invalid" not in body and "Fictional complaint marker" not in body
+    assert not capture(ambiguous)
+
+    # The same failed broker cannot send the alert either. Its own queue survives
+    # the outage and competing workers can produce just one capture after recovery.
+    with closing(socket.socket()) as unavailable:
+        unavailable.bind(("127.0.0.1", 0))
+        bad_port = unavailable.getsockname()[1]
+        retry = exhaust_complaint(bad_port)
+        before = operator_alerts(retry)
+        assert len(before) == 1 and before[0]["state"] == "pending" and before[0]["attempts"] == 0
+        run_worker("--alerts-only", "--smtp-port", bad_port)
+        alert = operator_alerts(retry)[0]
+        assert alert["state"] == "pending" and alert["attempts"] == 1 and not alert["due"]
+        assert alert["last_error"] == "smtp_unavailable" and not capture_alert(alert)
+    sql("""UPDATE guestpulse.complaint_operator_alerts SET available_at=clock_timestamp()
+        WHERE complaint_job_id=:'job'::uuid;""", job=retry)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(lambda _: run_worker("--alerts-only"), range(2)))
+    result = operator_alerts(retry)
+    assert len(result) == 1 and result[0]["state"] == "sent" and result[0]["attempts"] == 2
+    assert len(capture_alert(result[0])) == 1
+
+    # Recover an accepted alert whose worker never marked it sent.
+    _, stale = enqueue()
+    claim = worker.claim()
+    assert claim["job_id"] == stale and worker.start_delivery(claim)
+    expire(stale)
+    run_worker()
+    row = operator_alerts(stale)[0]
+    alert = worker.claim_operator_alert()
+    assert alert["job_id"] == row["job_id"] and worker.start_delivery(alert)
+    with closing(smtplib.SMTP(local_hostname="localhost", timeout=10)) as smtp:
+        worker.connect_mailpit(smtp, SMTP_PORT)
+        smtp.send_message(worker.make_operator_alert(alert))
+    sql("""UPDATE guestpulse.complaint_operator_alerts SET lease_until=clock_timestamp()-interval '1 second'
+        WHERE complaint_job_id=:'job'::uuid;""", job=stale)
+    run_worker("--alerts-only")
+    row = operator_alerts(stale)[0]
+    assert row["state"] == "sent" and row["attempts"] == 1 and len(capture_alert(row)) == 1
+
+    # Migration replay and repeated drains do not recreate or resend alerts.
+    snapshot = operator_alerts(stale)
+    migration = (worker.ROOT / "sql" / "007_synthetic_complaint_operator_alerts.sql").read_text(encoding="utf-8")
+    sql(migration)
+    run_worker("--alerts-only", mode="--drain")
+    assert operator_alerts(stale) == snapshot and len(capture_alert(row)) == 1
+    assert sql("""SELECT has_function_privilege('guestpulse_app',
+        'guestpulse.claim_complaint_operator_alert()', 'EXECUTE');""") == "f"
+    print("PASS automatic complaint alerts: both terminal states, one alert per delivery cycle, "
+          "outage retry, concurrent worker deduplication, accepted mail recovery and migration replay.")
 
 
 def check():
@@ -249,7 +340,8 @@ def check():
     run_worker()
     assert not capture(exhausted)
 
-    operator_check(exhausted, ambiguous)
+    manual_failure = operator_check(exhausted, ambiguous)
+    verify_operator_alerts(exhausted, ambiguous, manual_failure)
     print("PASS complaint outbox: atomic enqueue, synthetic routing, failed delivery backoff, "
           "concurrent claims, duplicate webhook suppression, abandoned lease recovery, "
           "Mailpit reconciliation, uncertain hold and retry limit.")

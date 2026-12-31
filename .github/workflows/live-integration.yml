@@ -379,7 +379,7 @@ jobs:
           print('PASS backup, SHA-256 integrity, disposable restore, matching row counts, read-only retention and corruption rejection')
           PYRECOVERY
 
-      - name: Verify complaint outbox retries, duplicate protection and recovery
+      - name: Verify complaint retries, operator alerts and duplicate protection
         run: |
           set -a
           source .env

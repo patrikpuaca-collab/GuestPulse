@@ -15,7 +15,7 @@ Consent-based public review invitations still use the existing workflow.
 
 ## Run on a disposable stack
 
-New disposable volumes apply migrations 005 and 006 at initialization. For an existing
+New disposable volumes apply migrations 005 through 007 at initialization. For an existing
 disposable volume, unpublish the old n8n workflow before applying the migration
 so direct manager mail and the outbox cannot both handle the same new event.
 Then import and publish the updated workflow using the existing disposable
@@ -24,13 +24,15 @@ credentials. The migration only queues new events.
 ```powershell
 Get-Content -Raw sql/005_synthetic_complaint_outbox.sql | docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U postgres -d guestpulse
 Get-Content -Raw sql/006_synthetic_complaint_operator.sql | docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U postgres -d guestpulse
+Get-Content -Raw sql/007_synthetic_complaint_operator_alerts.sql | docker compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U postgres -d guestpulse
 python scripts/complaint_worker.py --synthetic
 ```
 
 The worker uses the default `guestpulse` database in the Compose container.
 It serves no network port. Leave it running while testing intake. Stop with
 Ctrl+C. `--once` handles at most one available job and `--drain` handles
-all work that is currently due. Match `--smtp-port` and `--api-port` to the
+all work that is currently due. The worker polls complaints and operator alerts.
+Use `--alerts-only` to process just operator alerts. Match `--smtp-port` and `--api-port` to the
 published Mailpit ports when those differ from 1025 and 8025.
 
 ## Retry and recovery behavior
@@ -50,6 +52,26 @@ temporarily unavailable, reconciliation retries. SMTP cannot atomically
 commit with PostgreSQL, so an unconfirmed send is held instead of risking
 a duplicate. Keep the Mailpit capture history while testing recovery.
 [Mailpit Message-ID search](https://mailpit.axllent.org/docs/usage/search-filters/)
+
+## Automatic operator alerts
+
+When a complaint reaches **Failed** or **Uncertain**, PostgreSQL queues an
+operator alert in the same transaction. The usual worker delivers it to the
+property's reserved Mailpit address, such as
+`operator+hotel_lavanda@example.invalid`. The alert contains the reason, attempt
+count, inbox reference, and original complaint Message-ID. Guest identity and
+free text stay out of the alert.
+
+The database allows one alert per complaint and delivery cycle. If a later
+operator-requested retry cycle also fails, it can create its own alert.
+Migration 007 queues alerts once for complaints currently in a terminal
+state. On an existing disposable stack that already has migration 006, apply
+only 007 and restart the worker using the updated script.
+
+The alert queue uses the same timed claims, backoff and Message-ID reconciliation
+as the complaint queue. If an alert itself exhausts its retries or cannot be
+confirmed, its record remains available for inspection in
+`guestpulse.complaint_operator_alerts`. Alert failures do not generate alerts.
 
 ## Review delivery issues in the staff portal
 

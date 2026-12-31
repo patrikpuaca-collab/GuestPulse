@@ -35,7 +35,7 @@ See the [inbox walkthrough](pilot/README.md#keep-the-inbox-across-restarts).
 | [Hotel dashboard and review assistant](dashboard/README.md) | Fictional or local synthetic analytics, monthly reports and human-reviewed multilingual drafts |
 | [Production readiness](pilot/DEPLOYMENT.md) | Explicit constraints, security preflight and launch gates |
 | [Development backlog](BACKLOG.md) | Audit findings, prioritized pilot work and acceptance checks |
-| [Synthetic complaint worker](scripts/COMPLAINT_OUTBOX.md) | PostgreSQL outbox, Mailpit delivery, retries and recovery |
+| [Synthetic complaint worker](scripts/COMPLAINT_OUTBOX.md) | PostgreSQL outbox, Mailpit delivery, retries and automatic operator alerts |
 | [Original audit and historical tests](TEST_RESULTS.md) | Packaging baseline and early regression evidence; see newer CI results below |
 
 ## Verified development evidence (29–30 December 2026)
@@ -209,7 +209,7 @@ Open `http://localhost:5678` and complete these items before activating/publishi
 Once the stack is healthy and `GuestPulse Main` is published/active:
 
 Start `python scripts/complaint_worker.py --synthetic` to deliver test complaints
-to Mailpit. See the [outbox guide](scripts/COMPLAINT_OUTBOX.md) for existing volumes.
+and operator alerts to Mailpit. See the [outbox guide](scripts/COMPLAINT_OUTBOX.md) for existing volumes.
 
 ### Option A: Python Suite (Recommended — checks HTTP codes, JSON fields, race burst, Mailpit, and PostgreSQL)
 
