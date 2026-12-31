@@ -25,6 +25,7 @@ services:
       - ./sql/003_synthetic_feedback_follow_up.sql:/opt/guestpulse-sql/003_synthetic_feedback_follow_up.sql:ro
       - ./sql/004_synthetic_inbox_assignment_history.sql:/opt/guestpulse-sql/004_synthetic_inbox_assignment_history.sql:ro
       - ./sql/005_synthetic_complaint_outbox.sql:/opt/guestpulse-sql/005_synthetic_complaint_outbox.sql:ro
+      - ./sql/006_synthetic_complaint_operator.sql:/opt/guestpulse-sql/006_synthetic_complaint_operator.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${POSTGRES_SUPERUSER:-postgres} -d ${GUESTPULSE_DB_NAME:-guestpulse}"]
       interval: 5s

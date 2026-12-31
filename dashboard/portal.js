@@ -2,7 +2,10 @@
 const el=id=>document.getElementById(id);
 let snapshot=null, generation=0, currentUser=null, exporting=false;
 let inboxRows=[], inboxStaff=[], inboxRole=null, inboxGeneration=0;
+let deliveryGeneration=0;
 const FOLLOW_UP=Object.freeze({open:'Open',in_progress:'In progress',resolved:'Resolved'});
+const DELIVERY_ERRORS=Object.freeze({smtp_unavailable:'Mailpit SMTP unavailable',smtp_refused:'SMTP rejected the message',
+ unconfirmed:'Mailpit could not confirm one capture',worker_interrupted:'Worker interrupted before SMTP'});
 function node(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n}
 const MODE_LABELS=Object.freeze({'fictional':'Fictional example dataset','synthetic-live':'Local synthetic database','linked-demo':'Connected offline demo · Rating-only triage · Resets on restart'});
 function modeLabel(mode){return Object.hasOwn(MODE_LABELS,mode)?MODE_LABELS[mode]:null}
@@ -86,6 +89,71 @@ function clearInbox(){
  el('inbox-items').replaceChildren();
  el('inbox-message').textContent='';
  el('inbox-empty').hidden=true;
+ clearDeliveries();
+}
+function clearDeliveries(){
+ deliveryGeneration++;
+ el('deliveries').hidden=true;
+ el('delivery-items').replaceChildren();
+ el('delivery-message').textContent='';
+}
+async function retryDelivery(user,row,button){
+ button.disabled=true;
+ el('delivery-message').textContent='Queueing delivery retry…';
+ try{
+  await api(propertyPath(user,'/deliveries/'+row.id+'/retry'),{});
+  if(currentUser===user)await refreshDeliveries(user,'Retry queued for the local worker.');
+ }catch(error){
+  if(currentUser!==user)return;
+  if(error.status===401){showSignIn('Session expired. Sign in again.');return}
+  await refreshDeliveries(user,error.message);
+ }
+}
+async function refreshDeliveries(user,message=''){
+ const ticket=++deliveryGeneration;
+ el('deliveries').hidden=false;
+ el('delivery-message').textContent='Loading delivery issues…';
+ try{
+  const data=await api(propertyPath(user,'/deliveries'));
+  if(currentUser!==user||ticket!==deliveryGeneration)return;
+  if(data.property_id!==user.property_id||!Array.isArray(data.rows)||!data.rows.every(row=>
+   row.property_id===user.property_id&&/^[a-f0-9]{32}$/.test(row.id)&&['failed','uncertain'].includes(row.state))){
+   throw Error('Unexpected complaint delivery response');
+  }
+  const rows=data.rows.map(row=>{
+   const entry=node('li',undefined,'inbox-entry');
+   const detail=node('div');
+   const reason=Object.hasOwn(DELIVERY_ERRORS,row.last_error)?DELIVERY_ERRORS[row.last_error]:'No error recorded';
+   detail.append(node('strong',row.state==='failed'?'Failed':'Uncertain'),
+    node('p',reason+' · '+row.attempts+' attempts · Feedback received '+new Date(row.received_at).toLocaleString()),
+    node('p','Inbox reference '+row.inbox_id,'delivery-reference'));
+   if(row.state==='uncertain'){
+    const uuid=row.id.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/,'$1-$2-$3-$4-$5');
+    detail.append(node('p','Mailpit message ID guestpulse-complaint-'+uuid+'@example.invalid','delivery-reference'));
+   }
+   if(row.manual_retries)detail.append(node('p','Retry requested by '+row.last_retried_by+' · '+new Date(row.last_retried_at).toLocaleString()));
+   if(row.state==='uncertain'||row.retryable!==true){
+    detail.append(node('p',row.state==='uncertain'?'Held for review.':row.manual_retries?'Manual retry already used.':'Held for review.'));
+   }
+   entry.append(detail);
+   if(row.state==='failed'&&row.retryable===true){
+    const button=node('button','Queue retry','outline');
+    button.type='button';
+    button.setAttribute('aria-label','Queue retry for '+row.inbox_id);
+    button.addEventListener('click',()=>retryDelivery(user,row,button));
+    entry.append(button);
+   }
+   return entry;
+  });
+  el('delivery-items').replaceChildren(...rows);
+  el('delivery-message').textContent=message||(!rows.length?'No failed or uncertain deliveries.':'');
+ }catch(error){
+  if(currentUser!==user||ticket!==deliveryGeneration)return;
+  if(error.status===401){showSignIn('Session expired. Sign in again.');return}
+  el('delivery-items').replaceChildren();
+  el('delivery-message').textContent=error.message;
+  if([403,404].includes(error.status))clearDeliveries();
+ }
 }
 function inboxEditor(row,{field,current,options,label,button,suffix,message}){
  const form=node('form',undefined,'inbox-action');
@@ -221,6 +289,8 @@ async function refreshInbox(message=''){
   renderInbox();
   el('inbox-message').textContent=message||(!inboxRows.length?'No feedback yet. Submit a fictional rating to try the inbox.':
    inboxRole==='viewer'?'Read-only access for this property.':'');
+  if(user.inbox==='postgres'&&data.delivery_operator===true)await refreshDeliveries(user);
+  else clearDeliveries();
  }catch(error){
   if(currentUser!==user||ticket!==inboxGeneration)return;
   if(error.status===401){showSignIn('Session expired. Sign in again.');return}

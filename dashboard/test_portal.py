@@ -16,6 +16,30 @@ from dashboard import postgres_inbox
 PASSWORD="synthetic-test-password-2026"
 
 class AccountTests(unittest.TestCase):
+    def test_delivery_operator_grants_require_editor_and_stay_revoked(self):
+        primary, other = "villa_adriatic_01", "hotel_lavanda"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"accounts.sqlite3"
+            accounts = portal.Accounts(path, create=True)
+            accounts.create("fictional_staff", primary, PASSWORD)
+            with self.assertRaises(ValueError):
+                accounts.set_delivery_operator("fictional_staff", other, enabled=True)
+            accounts.set_delivery_operator("fictional_staff", primary, enabled=True)
+            accounts.update_property_access("fictional_staff", other, grant=True, role="editor")
+            accounts.set_delivery_operator("fictional_staff", other, enabled=True)
+            with portal.Accounts(path).delivery_operator_access("fictional_staff", primary) as allowed:
+                self.assertTrue(allowed)
+            accounts.update_property_access("fictional_staff", other, grant=False)
+            accounts.update_property_access("fictional_staff", other, grant=True)
+            with accounts.delivery_operator_access("fictional_staff", other) as allowed:
+                self.assertFalse(allowed)
+            accounts.set_property_role("fictional_staff", primary, "viewer")
+            with self.assertRaises(ValueError):
+                accounts.set_delivery_operator("fictional_staff", primary, enabled=True)
+            accounts.set_property_role("fictional_staff", primary, "editor")
+            with accounts.delivery_operator_access("fictional_staff", primary) as allowed:
+                self.assertFalse(allowed)
+
     def test_inbox_roles_upgrade_and_remain_property_specific(self):
         primary, secondary = "villa_adriatic_01", "hotel_lavanda"
         with tempfile.TemporaryDirectory() as tmp:

@@ -14,15 +14,19 @@ FIELDS = {"id", "property_id", "received_at", "rating", "language", "flagged",
           "status", "revision", "updated_at", "updated_by", "assigned_to"}
 HISTORY_FIELDS = {"revision", "previous_status", "status", "changed_at", "changed_by"}
 HISTORY_PAGE_SIZE = 50
+DELIVERY_FIELDS = {"id", "property_id", "inbox_id", "received_at", "state", "attempts", "last_error",
+                   "manual_retries", "last_retried_at", "last_retried_by", "retryable"}
 
 
 class PostgresInbox:
     storage_mode = "postgres"
 
-    def query(self, prop, statement, **params):
+    def query(self, prop, statement, *, delivery_operator=False, **params):
         role = ROLES.get(prop)
         if role is None:
             raise ValueError("Invalid inbox property")
+        if delivery_operator:
+            role = "guestpulse_delivery_" + prop
         command = ["docker", "compose", "exec", "-T", "postgres", "psql",
                    "-X", "-qAtw", "-h", "/var/run/postgresql", "-U", role, "-d", "guestpulse",
                    "-v", "ON_ERROR_STOP=1"]
@@ -75,3 +79,20 @@ class PostgresInbox:
         page = rows[:HISTORY_PAGE_SIZE]
         next_before = page[-1]["revision"] if len(rows) > HISTORY_PAGE_SIZE else None
         return {"rows": page, "next_before": next_before}
+
+    def delivery_issues(self, prop):
+        rows = json.loads(self.query(prop, "SELECT guestpulse.complaint_delivery_issues();", delivery_operator=True))
+        if not isinstance(rows, list) or len(rows) > 100 or any(
+            not isinstance(row, dict) or set(row) != DELIVERY_FIELDS or row["property_id"] != prop for row in rows
+        ):
+            raise ValueError("Unexpected complaint delivery response")
+        return rows
+
+    def retry_delivery(self, prop, item_id, username):
+        result = self.query(
+            prop, "SELECT guestpulse.retry_confirmed_complaint(:'item_id'::uuid, :'actor');",
+            delivery_operator=True, item_id=item_id, actor=username,
+        )
+        if result not in ("queued", "missing", "conflict"):
+            raise ValueError("Unexpected complaint retry response")
+        return result

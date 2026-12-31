@@ -10,6 +10,7 @@
 .inbox-history { margin-top: 8px; font-size: .9rem; }
 .inbox-history summary { cursor: pointer; }
 .inbox-history ol { margin: 6px 0; padding-left: 20px; }
+.delivery-reference { overflow-wrap: anywhere; }
 @media (max-width: 560px) {
   .inbox-entry { align-items: flex-start; flex-direction: column; }
   .inbox-actions { justify-items: start; max-width: 100%; }

@@ -91,6 +91,10 @@ class Accounts:
                 if "inbox_role" not in columns:
                     db.execute(f"""ALTER TABLE {table} ADD COLUMN inbox_role TEXT NOT NULL DEFAULT 'editor'
                         CHECK (inbox_role IN ('editor', 'viewer'))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS delivery_operator_access(
+                username TEXT NOT NULL REFERENCES accounts(username) ON DELETE CASCADE,
+                property_id TEXT NOT NULL,
+                PRIMARY KEY (username, property_id))""")
 
     def connect(self):
         db = sqlite3.connect(self.path, timeout=3)
@@ -123,6 +127,7 @@ class Accounts:
         with closing(self.connect()) as db, db:
             if not db.execute("UPDATE accounts SET active=0 WHERE username=?",(username,)).rowcount:
                 raise ValueError("Account not found")
+            db.execute("DELETE FROM delivery_operator_access WHERE username=?", (username,))
 
     def update_property_access(self, username, prop, grant, role=None):
         if prop not in PROPERTIES or (role is not None and (not grant or role not in INBOX_ROLES)):
@@ -141,6 +146,8 @@ class Accounts:
             else:
                 db.execute("DELETE FROM additional_property_access WHERE username=? AND property_id=?",
                            (username, prop))
+            if not grant or role == "viewer":
+                db.execute("DELETE FROM delivery_operator_access WHERE username=? AND property_id=?", (username, prop))
 
     def set_property_role(self, username, prop, role):
         if prop not in PROPERTIES or role not in INBOX_ROLES:
@@ -154,6 +161,8 @@ class Accounts:
                     WHERE username=? AND property_id=?""", (role, username, prop)).rowcount
             if not updated:
                 raise ValueError("Staff member is not assigned to this property")
+            if role == "viewer":
+                db.execute("DELETE FROM delivery_operator_access WHERE username=? AND property_id=?", (username, prop))
 
     def properties_for(self, username):
         with closing(self.connect()) as db:
@@ -180,6 +189,26 @@ class Accounts:
     def staff_for(self, prop):
         with closing(self.connect()) as db:
             return self.active_property_staff(db, prop)
+
+    def set_delivery_operator(self, username, prop, enabled):
+        if prop not in PROPERTIES:
+            raise ValueError("Unknown property")
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if enabled:
+                if self.active_property_staff(db, prop).get(username) != "editor":
+                    raise ValueError("Delivery operators must be active editors for this property")
+                db.execute("INSERT INTO delivery_operator_access VALUES (?, ?) ON CONFLICT DO NOTHING", (username, prop))
+            else:
+                db.execute("DELETE FROM delivery_operator_access WHERE username=? AND property_id=?", (username, prop))
+
+    @contextmanager
+    def delivery_operator_access(self, username, prop):
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN")
+            grant = db.execute("""SELECT 1 FROM delivery_operator_access
+                WHERE username=? AND property_id=?""", (username, prop)).fetchone()
+            yield bool(grant and self.active_property_staff(db, prop).get(username) == "editor")
 
     @contextmanager
     def inbox_write_staff(self, prop):
@@ -254,6 +283,7 @@ SCOPED_ANALYTICS = re.compile(r"/api/properties/([A-Za-z0-9_-]{1,64})(/summary|/
 SCOPED_INBOX = re.compile(r"/api/properties/([A-Za-z0-9_-]{1,64})/inbox"
                           r"(?:/([a-f0-9]{32})(?:/(assignment|history)(?:\?before=([1-9][0-9]{0,15}))?)?)?")
 MAX_REVISION = 2**53-1
+SCOPED_DELIVERY = re.compile(r"/api/properties/([A-Za-z0-9_-]{1,64})/deliveries(?:/([a-f0-9]{32})/retry)?")
 REPORT_MODES = ("fictional", "synthetic-live", "linked-demo")
 SENTIMENTS = ("happy","neutral","unhappy")
 
@@ -402,6 +432,8 @@ class PortalHandler(LocalHandler):
                 if inbox.storage_mode == "postgres":
                     listing["assignable_staff"] = [name for name, permission in staff.items()
                                                    if role == permission == "editor"]
+                    with self.server.accounts.delivery_operator_access(username, prop) as operator:
+                        listing["delivery_operator"] = operator
                 self.send(200, listing)
                 return
             result = self.write_inbox(inbox, prop, item_id, operation, data, username)
@@ -442,6 +474,37 @@ class PortalHandler(LocalHandler):
                 return "invalid"
             return inbox.assign(prop, item_id, revision, assignee, username)
 
+    def delivery_request(self, match, data=None):
+        account = self.require_account()
+        if not account:
+            return
+        username, properties = account
+        prop, item_id = match.groups()
+        if prop not in properties:
+            self.send(404, {"error": "Property unavailable"})
+            return
+        try:
+            with self.server.accounts.delivery_operator_access(username, prop) as operator:
+                if not operator:
+                    self.send(403, {"error": "Delivery operator access required"})
+                    return
+                if item_id is None:
+                    self.send(200, {"property_id": prop, "rows": self.server.inbox.delivery_issues(prop)})
+                    return
+                if data:
+                    self.send(400, {"error": "Invalid retry request"})
+                    return
+                result = self.server.inbox.retry_delivery(prop, item_id, username)
+        except (sqlite3.Error, OSError, ValueError, subprocess.SubprocessError):
+            self.send(503, {"error": "Complaint deliveries unavailable"})
+            return
+        if result == "queued":
+            self.send(202, {"status": "queued"})
+        elif result == "conflict":
+            self.send(409, {"error": "This delivery is no longer eligible for retry."})
+        else:
+            self.send(404, {"error": "Delivery unavailable"})
+
     def do_GET(self):
         if not self.local():return
         if self.path in ASSETS:
@@ -449,6 +512,10 @@ class PortalHandler(LocalHandler):
             self.send(200,(ROOT/file).read_bytes(),kind)
             return
         inbox = getattr(self.server, "inbox", None)
+        delivery = SCOPED_DELIVERY.fullmatch(self.path) if self.server.live else None
+        if delivery and delivery[2] is None:
+            self.delivery_request(delivery)
+            return
         inbox_route = SCOPED_INBOX.fullmatch(self.path) if inbox is not None else None
         if inbox_route and (inbox_route[2] is None or (inbox_route[3] == "history" and inbox.storage_mode == "postgres")):
             self.inbox_request(inbox_route)
@@ -496,12 +563,15 @@ class PortalHandler(LocalHandler):
     def do_POST(self):
         if not self.local():return
         inbox = getattr(self.server, "inbox", None)
+        delivery = SCOPED_DELIVERY.fullmatch(self.path) if self.server.live else None
+        if delivery and delivery[2] is None:
+            delivery = None
         inbox_route = SCOPED_INBOX.fullmatch(self.path) if inbox is not None else None
         if inbox_route and (inbox_route[2] is None or inbox_route[4] is not None
                            or (inbox_route[3] is not None and (inbox_route[3] != "assignment"
                                                              or inbox.storage_mode != "postgres"))):
             inbox_route = None
-        if self.path not in ("/api/login","/api/logout") and inbox_route is None:
+        if self.path not in ("/api/login","/api/logout") and inbox_route is None and delivery is None:
             self.send(404,{"error":"Not found"});return
         if self.headers.get_all("Origin",[])!=["http://"+self.headers["Host"]]:
             self.send(403,{"error":"Same-origin POST only"});return
@@ -513,6 +583,9 @@ class PortalHandler(LocalHandler):
             data=self.read_body()
         except (ValueError,OSError):
             self.send(400,{"error":"Invalid request"});return
+        if delivery:
+            self.delivery_request(delivery, data)
+            return
         if inbox_route:
             self.inbox_request(inbox_route, data)
             return
@@ -549,6 +622,10 @@ def main():
         access.add_argument("--property", required=True, choices=sorted(PROPERTIES))
         if action != "revoke-property":
             access.add_argument("--role", choices=INBOX_ROLES, required=action == "set-property-role")
+    for action in ("grant-delivery-operator", "revoke-delivery-operator"):
+        access = commands.add_parser(action)
+        access.add_argument("--username", required=True)
+        access.add_argument("--property", required=True, choices=sorted(PROPERTIES))
     serve=commands.add_parser("serve");serve.add_argument("--port",type=int,default=8767);serve.add_argument("--live-test",action="store_true")
     args=parser.parse_args()
     try:
@@ -568,6 +645,9 @@ def main():
         elif args.command=="set-property-role":
             accounts.set_property_role(args.username, args.property, args.role)
             print("Property inbox role updated")
+        elif args.command in ("grant-delivery-operator", "revoke-delivery-operator"):
+            accounts.set_delivery_operator(args.username, args.property, args.command=="grant-delivery-operator")
+            print("Property delivery operator access updated")
         else:
             if not 1<=args.port<=65535:raise ValueError("Invalid port")
             with PortalServer(("127.0.0.1",args.port),accounts,args.live_test) as http:
