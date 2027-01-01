@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Exercise the HTTPS phone routes using only the dedicated synthetic database."""
+import argparse
 import ipaddress
 import json
 from pathlib import Path
@@ -24,7 +25,7 @@ OTHER_PROPERTY = "hotel_lavanda"
 INBOX = f"/api/properties/{PROPERTY}/inbox"
 
 
-def check(tls, client_tls, store, restart):
+def check(tls, client_tls, store, restart, browser_check=False):
     password, assignee_password = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
     interface = ipaddress.IPv4Interface("127.0.0.1/24")
 
@@ -100,6 +101,13 @@ def check(tls, client_tls, store, restart):
             assert json.loads(after)["rows"] == rows
             duplicate, _ = request(base, "/api/feedback", 200, feedback)
             assert json.loads(duplicate)["status"] == "linked_duplicate"
+            if browser_check:
+                subprocess.run(
+                    ["node", str(ROOT / "scripts" / "test_phone_preview_browser.cjs")],
+                    cwd=ROOT, timeout=160, check=True, encoding="utf-8",
+                    input=json.dumps({"origin": base, "guestUrl": link(base, PROPERTY),
+                                      "passwords": {"demo_staff": password, "demo_frontdesk": assignee_password}}),
+                )
 
 
 def restart_compose():
@@ -109,7 +117,7 @@ def restart_compose():
                    cwd=ROOT, timeout=75, check=True)
 
 
-def run(store, restart):
+def run(store, restart, browser_check=False):
     with tempfile.TemporaryDirectory() as directory:
         config, cert, key = (Path(directory) / file for file in ("tls.cnf", "lan.pem", "lan.key"))
         config.write_text("[req]\nprompt=no\ndistinguished_name=dn\nx509_extensions=local\n"
@@ -117,9 +125,11 @@ def run(store, restart):
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
                         "-config", str(config), "-out", str(cert), "-keyout", str(key)],
                        capture_output=True, timeout=20, check=True)
-        check(staff_tls_context(cert, key), ssl.create_default_context(cafile=str(cert)), store, restart)
+        check(staff_tls_context(cert, key), ssl.create_default_context(cafile=str(cert)), store, restart, browser_check)
     print("PASS HTTPS guest QR, duplicate protection, staff assignment, status history and restart persistence")
 
 
 if __name__ == "__main__":
-    run(PhonePostgresStore(), restart_compose)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--browser-check", action="store_true", help="also test Chromium and WebKit phone viewports")
+    run(PhonePostgresStore(), restart_compose, parser.parse_args().browser_check)

@@ -80,6 +80,19 @@ Use `docker compose -f pilot/compose.phone-preview.yml stop postgres` after
 the test to retain the volume. The original temporary SQLite mode is
 available when the PostgreSQL options are omitted.
 
+For a PC-only browser rehearsal, use the dedicated synthetic database with
+Playwright and its Chromium and WebKit browsers installed. The regression
+starts a temporary loopback HTTPS preview, uses generated demo logins, and
+checks the guest form, assignment and status history in both phone viewports.
+It restarts the dedicated test database, so run it outside a live rehearsal.
+The physical camera and Home Screen installation need a device check.
+
+```powershell
+npm install --no-save --package-lock=false playwright
+npx playwright install chromium webkit
+python scripts/test_phone_preview_postgres.py --browser-check
+```
+
 For a native PostgreSQL install, use a dedicated cluster listening only on
 `127.0.0.1` with SCRAM authentication. Create a `guestpulse` database and
 apply `schema_guestpulse.sql`, migrations `003` and `004`, then `008` from
