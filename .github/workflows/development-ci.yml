@@ -56,11 +56,20 @@ jobs:
         run: |
           bash scripts/import_workflows.sh
           docker compose exec -T n8n n8n list:workflow
-      - name: Verify HTTPS phone preview with its dedicated PostgreSQL database
+      - name: Install phone preview test browsers
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/guestpulse-playwright-browsers
+        run: |
+          npm install --prefix "$RUNNER_TEMP/guestpulse-browser-test" --no-audit --no-fund --ignore-scripts playwright@1.66.1
+          "$RUNNER_TEMP/guestpulse-browser-test/node_modules/.bin/playwright" install --with-deps chromium webkit
+      - name: Verify HTTPS phone preview in Chromium and WebKit
+        env:
+          NODE_PATH: ${{ runner.temp }}/guestpulse-browser-test/node_modules
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/guestpulse-playwright-browsers
         run: |
           (umask 077; openssl rand -hex 32 > ../.guestpulse-phone-db-password)
           docker compose -f pilot/compose.phone-preview.yml up -d --wait --wait-timeout 90 postgres
-          python3 scripts/test_phone_preview_postgres.py
+          python3 scripts/test_phone_preview_postgres.py --browser-check
       - name: Remove disposable phone preview database
         if: always()
         run: |

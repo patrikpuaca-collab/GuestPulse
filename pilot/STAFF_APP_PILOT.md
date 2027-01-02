@@ -84,11 +84,12 @@ For a PC-only browser rehearsal, use the dedicated synthetic database with
 Playwright and its Chromium and WebKit browsers installed. The regression
 starts a temporary loopback HTTPS preview, uses generated demo logins, and
 checks the guest form, assignment and status history in both phone viewports.
+The GitHub development checks run the same regression on development pushes.
 It restarts the dedicated test database, so run it outside a live rehearsal.
 The physical camera and Home Screen installation need a device check.
 
 ```powershell
-npm install --no-save --package-lock=false playwright
+npm install --no-save --package-lock=false playwright@1.66.1
 npx playwright install chromium webkit
 python scripts/test_phone_preview_postgres.py --browser-check
 ```
